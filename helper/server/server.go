@@ -614,7 +614,9 @@ func (sv *server) since(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusGone, "that PDF version is no longer kept")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"version": v, "changes": changes})
+	// pending: the sources are ahead of this PDF (a build is due, running or
+	// failed); the viewer asks again once the next PDF is shown.
+	writeJSON(w, http.StatusOK, map[string]any{"version": v, "changes": changes, "pending": sv.sess().Pending()})
 }
 
 // pickFile shows the open-file dialog (tests replace it).

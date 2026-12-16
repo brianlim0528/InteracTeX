@@ -32,6 +32,7 @@ let warning = '';          // standing notice from the helper (e.g. truncated sc
 let changeList = [];       // [{page, box, by}] changed while in the TeX view
 let changeIdx = -1;
 let visited = new Set();   // indexes of changeList stepped to with ‹ ›
+let sinceBase = 0;         // PDF version seen before the TeX view, while its edits are not all built
 let sessionGen = null;     // the helper's session number (changes when another main file is opened)
 let live = [];             // highlights still fading: [{page, box, by, t0}]
 
@@ -64,26 +65,36 @@ const tv = window.texview = {
   // markSince marks, in one colour whoever made them, everything that changed
   // since PDF version v was on screen (back from the source view). Edits
   // highlighted while the PDF was hidden are replaced by this one picture.
+  // If the edits are not in the PDF yet (switched back before their build
+  // finished, or the build failed), it asks again after each new PDF until
+  // they are.
   markSince(v) {
-    return enqueue(async () => {
-      if (!v || v === loadedVersion) { listChanges([]); return; }
-      const res = await fetch('/since', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version: v }),
-      });
-      if (!res.ok) { listChanges([]); return; } // too old to compare: nothing marked
-      const d = await res.json();
-      if (d.version !== loadedVersion) return; // a newer PDF is on its way
-      for (const h of pagesEl.querySelectorAll('.hl:not(.hl-nav)')) h.remove();
-      live = [];
-      for (const c of d.changes) {
-        for (const b of c.boxes || []) addHighlight(b.page, b, 'other');
-      }
-      listChanges(d.changes);
-    });
+    sinceBase = v;
+    listChanges([]);
+    return enqueue(markSinceNow);
   },
 };
+
+async function markSinceNow() {
+  const v = sinceBase;
+  if (!v) return;
+  const res = await fetch('/since', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ version: v }),
+  });
+  if (!res.ok) { sinceBase = 0; return; } // too old to compare: nothing marked
+  const d = await res.json();
+  if (d.version !== loadedVersion) return; // a newer PDF is on its way: asked again once it is shown
+  if (!d.pending) sinceBase = 0;
+  if (!d.changes.length) return;
+  for (const h of pagesEl.querySelectorAll('.hl:not(.hl-nav)')) h.remove();
+  live = [];
+  for (const c of d.changes) {
+    for (const b of c.boxes || []) addHighlight(b.page, b, 'other');
+  }
+  listChanges(d.changes);
+}
 
 // Run async steps (PDF loads, highlight drawing) strictly in order.
 function enqueue(fn) {
@@ -230,6 +241,9 @@ async function load(version) {
   renderState();
   // Every change stepped to: the counter goes with the next build.
   if (changeList.length && visited.size === changeList.length) listChanges([]);
+  // Edits made in the TeX view that were not built yet at the switch: count
+  // them now that this PDF has them.
+  if (sinceBase && !document.body.classList.contains('mode-source')) await markSinceNow();
 }
 
 // relayout re-lays the same PDF (zoom, resize) and redraws highlights that

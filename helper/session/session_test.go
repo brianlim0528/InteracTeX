@@ -587,3 +587,21 @@ func TestChangesSince(t *testing.T) {
 		t.Fatal("unknown version reported ok")
 	}
 }
+
+func TestPending(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	f.drain(100 * time.Millisecond)
+	if f.s.Pending() {
+		t.Fatal("pending right after a build")
+	}
+	write(t, filepath.Join(f.p.Root, "chap", "intro.tex"), "i1\nnew\ni3\n")
+	if !f.s.Pending() {
+		t.Fatal("an unbuilt edit is not pending")
+	}
+	f.next(t, 3*time.Second, isChanges)
+	f.drain(100 * time.Millisecond)
+	if f.s.Pending() {
+		t.Fatal("still pending after the edit was built")
+	}
+}

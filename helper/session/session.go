@@ -628,3 +628,26 @@ func (s *Session) ChangesSince(ctx context.Context, since int) (changes []Change
 	}
 	return changes, v, true
 }
+
+// Pending reports whether the PDF may not show the sources yet: a build is
+// running, or the .tex files on disk differ from the last good build (an
+// edit not built yet, or a build that failed).
+func (s *Session) Pending() bool {
+	s.mu.Lock()
+	state, snap := s.state, s.snap
+	s.mu.Unlock()
+	if state == "compiling" {
+		return true
+	}
+	stats, _ := s.scan()
+	cur := s.readSources(stats)
+	if len(cur) != len(snap) {
+		return true
+	}
+	for rel, lines := range cur {
+		if old, ok := snap[rel]; !ok || !slices.Equal(old, lines) {
+			return true
+		}
+	}
+	return false
+}
