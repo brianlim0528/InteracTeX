@@ -238,7 +238,15 @@ function mergeOutside(st, d) {
   showNav(st);
 
   const m = merge3(base, mine, theirs);
-  if (m.clean) {
+  if (!st.compareBox.hidden) {
+    // A conflict is already open: bring the file's newest change in where
+    // it doesn't clash, and keep judging conflicts against the text both
+    // sides started from (st.cfBase), so an unsettled clash stays a clash
+    // instead of being decided for the user by this second change.
+    st.ta.value = resolveMine(m.hunks);
+    showCompare(st);
+    setMsg(st, 'The file changed again; its newest change is merged where it does not clash. Conflicts are still marked.', 'warn');
+  } else if (m.clean) {
     const caret = st.ta.selectionStart;
     st.ta.value = mergedText(m.hunks, THEIRS);
     st.ta.setSelectionRange(Math.min(caret, st.ta.value.length), Math.min(caret, st.ta.value.length));
