@@ -62,6 +62,7 @@ func New(s *session.Session, b synctex.Bridge, token string) http.Handler {
 	authed.HandleFunc("GET /pdf", sv.pdf)
 	authed.HandleFunc("GET /events", sv.events)
 	authed.HandleFunc("POST /reverse", sv.reverse)
+	authed.HandleFunc("POST /block", sv.block)
 	authed.HandleFunc("POST /save", sv.save)
 	authed.HandleFunc("POST /engine", sv.engine)
 	authed.HandleFunc("POST /hint", sv.hint)
@@ -278,7 +279,29 @@ func (sv *server) reverse(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusNotFound, "no source found at that point")
 		return
 	}
-	abs, rel, err := sv.editable(rel)
+	sv.writeBlock(w, rel, line)
+}
+
+// block is /reverse without SyncTeX: the edit block around file:line (used
+// by the problem list).
+func (sv *server) block(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File string `json:"file"`
+		Line int    `json:"line"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Line < 1 {
+		jsonError(w, http.StatusBadRequest, "invalid line")
+		return
+	}
+	sv.writeBlock(w, req.File, req.Line)
+}
+
+// writeBlock answers with the edit block around line of file.
+func (sv *server) writeBlock(w http.ResponseWriter, file string, line int) {
+	abs, rel, err := sv.editable(file)
 	if err != nil {
 		jsonError(w, http.StatusForbidden, "source is not an editable project file")
 		return

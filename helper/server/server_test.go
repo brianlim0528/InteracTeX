@@ -492,3 +492,22 @@ func TestStaticServesViewer(t *testing.T) {
 		t.Errorf("static without auth: %d", r.StatusCode)
 	}
 }
+
+func TestBlockByFileLine(t *testing.T) {
+	e := setup(t)
+	r := e.post(t, "/block", map[string]any{"file": "chap/intro.tex", "line": 5})
+	if r.StatusCode != 200 {
+		t.Fatalf("status %d: %s", r.StatusCode, body(t, r))
+	}
+	var got reverseResp
+	json.NewDecoder(r.Body).Decode(&got)
+	if got.File != "chap/intro.tex" || got.Block.Start != 4 || got.Block.End != 5 || got.Block.Text != "p1\np2" {
+		t.Fatalf("got %+v", got)
+	}
+	if r := e.post(t, "/block", map[string]any{"file": "../x.tex", "line": 1}); r.StatusCode != 403 {
+		t.Fatalf("outside: %d", r.StatusCode)
+	}
+	if r := e.post(t, "/block", map[string]any{"file": "main.tex", "line": 0}); r.StatusCode != 400 {
+		t.Fatalf("line 0: %d", r.StatusCode)
+	}
+}

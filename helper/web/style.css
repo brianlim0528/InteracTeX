@@ -63,3 +63,38 @@ button, select { font: inherit; }
 #message[hidden] { display: none; }
 #message .box { max-width: 520px; background: #fff; color: #222; padding: 20px 24px; border-radius: 6px; }
 #message a { color: #2f6fdb; }
+
+/* click-to-edit popup */
+.popup {
+  position: fixed; z-index: 10; width: min(560px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px); overflow: auto;
+  background: #fff; color: #222; border: 1px solid #999; border-radius: 6px;
+  box-shadow: 0 6px 24px rgba(0,0,0,.35); padding: 8px 10px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.popup[hidden] { display: none; }
+.pp-head { display: flex; align-items: center; gap: 6px; }
+.pp-head .grow { flex: 1; }
+.pp-loc { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.pp-hint { color: #888; font-size: 11px; }
+.pp-ctx, .pp-text {
+  margin: 0; font: 12.5px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word;
+}
+.pp-ctx { color: #999; padding: 0 5px; }
+.pp-ctx[hidden] { display: none; }
+.pp-text { width: 100%; resize: vertical; padding: 4px; border: 1px solid #aaa; border-radius: 3px; }
+.pp-text[hidden] { display: none; }
+.pp-label { color: #888; font-size: 11px; margin-top: 4px; }
+.pp-preview {
+  white-space: pre-wrap; padding: 6px; background: #fafafa; border: 1px dashed #ccc; border-radius: 3px;
+  max-height: 30vh; overflow: auto; font-family: "Latin Modern Roman", "Times New Roman", serif; font-size: 14px;
+}
+.pp-conflict { display: flex; align-items: center; gap: 8px; padding: 6px; background: #fff3cd; border: 1px solid #e0c060; border-radius: 3px; }
+.pp-conflict[hidden], .pp-mine[hidden] { display: none; }
+.pp-msg { min-height: 1em; font-size: 12px; color: #555; }
+.pp-msg.pp-err { color: #b3261e; }
+.pp-msg.pp-warn { color: #8a5a00; }
+.pp-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.pp-actions button { padding: 3px 12px; cursor: pointer; }
+.pp-actions .primary { background: #2f6fdb; color: #fff; border: 1px solid #2459b0; border-radius: 3px; }
+.pp-actions .primary:disabled { opacity: .5; cursor: default; }
