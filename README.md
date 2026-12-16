@@ -44,7 +44,9 @@ beside the chat.
 - **PDF ⇄ TeX.** The PDF / TeX switch in the toolbar swaps the PDF for an editor
   of the .tex source (any file of the project, from the file menu) and back,
   keeping your place: the source opens at the line in the middle of the PDF
-  view, and going back scrolls the PDF to the line you were on. Edits there work
+  view, and going back scrolls the PDF to the line you were on (outlined in
+  blue) and marks in yellow everything that changed since you last saw the
+  PDF, whoever changed it (‹ › step through them). Edits there work
   like the popup: **Ctrl+Enter** or **Apply** writes the file ("✓ Applied");
   switching away with unapplied edits asks whether to apply or discard them.
 - **Errors stay visible.** A failed build shows a red bar with the problems

@@ -67,6 +67,7 @@ func New(s *session.Session, b synctex.Bridge, token string) http.Handler {
 	authed.HandleFunc("GET /files", sv.files)
 	authed.HandleFunc("POST /file", sv.file)
 	authed.HandleFunc("POST /forward", sv.forward)
+	authed.HandleFunc("POST /since", sv.since)
 	authed.HandleFunc("POST /track", sv.track)
 	authed.HandleFunc("POST /engine", sv.engine)
 	authed.HandleFunc("POST /hint", sv.hint)
@@ -572,4 +573,25 @@ func (sv *server) forward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"boxes": boxes})
+}
+
+// since reports where the current PDF differs from PDF version req.Version
+// (one the viewer showed earlier): the boxes of everything that changed in
+// between, whoever changed it. 410 if that version is too old to compare.
+func (sv *server) since(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Version int `json:"version"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	changes, v, ok := sv.s.ChangesSince(r.Context(), req.Version)
+	if r.Context().Err() != nil {
+		return
+	}
+	if !ok {
+		jsonError(w, http.StatusGone, "that PDF version is no longer kept")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"version": v, "changes": changes})
 }

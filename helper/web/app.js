@@ -49,6 +49,37 @@ const tv = window.texview = {
     scrollToBox(page, b);
     addHighlight(page, b, 'nav');
   },
+  // shownVersion is the PDF version on screen (the source view notes it
+  // when it hides the PDF).
+  get shownVersion() { return loadedVersion; },
+  // markSince marks, in one colour whoever made them, everything that changed
+  // since PDF version v was on screen (back from the source view). Edits
+  // highlighted while the PDF was hidden are replaced by this one picture.
+  markSince(v) {
+    return enqueue(async () => {
+      if (!v || v === loadedVersion) return;
+      const res = await fetch('/since', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: v }),
+      });
+      if (!res.ok) return; // too old to compare: nothing marked
+      const d = await res.json();
+      if (d.version !== loadedVersion) return; // a newer PDF is on its way
+      for (const h of pagesEl.querySelectorAll('.hl:not(.hl-nav)')) h.remove();
+      live = [];
+      changeVersion = loadedVersion;
+      changeList = [];
+      changeIdx = -1;
+      for (const c of d.changes) {
+        for (const b of c.boxes || []) {
+          if (addHighlight(b.page, b, 'other')) changeList.push({ page: b.page, box: b, by: 'other' });
+        }
+      }
+      changeList.sort((a, b) => a.page - b.page || a.box.y - b.box.y);
+      renderChanges();
+    });
+  },
 };
 
 // Run async steps (PDF loads, highlight drawing) strictly in order.

@@ -224,6 +224,7 @@ async function pdfCenterSource() {
 async function showSource() {
   if (st.mode === 'source') return;
   const at = await pdfCenterSource();
+  st.seenVersion = tv.shownVersion; // back in the PDF, changes since then are marked
   setMode('source');
   try {
     const files = await loadFiles();
@@ -242,6 +243,7 @@ async function showPDF() {
     const line = currentLine();
     const file = st.file;
     setMode('pdf');
+    tv.markSince(st.seenVersion);
     if (!file) return;
     const r = await postJSON('/forward', { file, line });
     if (r.status === 200 && r.data.boxes.length) {

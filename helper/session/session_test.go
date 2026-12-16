@@ -552,3 +552,38 @@ func TestScanCapKeepsMain(t *testing.T) {
 		t.Fatalf("main file %s not watched after truncated scan: %v", rel, stats)
 	}
 }
+
+func TestChangesSince(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	v1 := f.next(t, 3*time.Second, isBuild).Data.(BuildData).Version
+	f.s.Hint(filepath.Join(f.p.Root, "main.tex"))
+	write(t, filepath.Join(f.p.Root, "main.tex"), "l1\nclaude\nl3\nl4\n")
+	f.next(t, 3*time.Second, isChanges)
+	write(t, filepath.Join(f.p.Root, "chap", "intro.tex"), "i1\ni2\nI3\n")
+	f.next(t, 3*time.Second, isChanges)
+
+	ch, v, ok := f.s.ChangesSince(context.Background(), v1)
+	if !ok || v != v1+2 {
+		t.Fatalf("ok=%v v=%d, want v=%d", ok, v, v1+2)
+	}
+	got := map[string]string{}
+	for _, c := range ch {
+		if c.By != "other" || c.Version != v {
+			t.Fatalf("change %+v: want by other, version %d", c, v)
+		}
+		got[c.File] = fmt.Sprint(c.Boxes)
+	}
+	want := map[string]string{
+		"main.tex":       fmt.Sprint([]synctex.Box{{Page: 1, Y: 2, H: 1}}),
+		"chap/intro.tex": fmt.Sprint([]synctex.Box{{Page: 1, Y: 3, H: 1}}),
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("changes = %v, want %v", got, want)
+	}
+	if ch, _, ok := f.s.ChangesSince(context.Background(), v); !ok || len(ch) != 0 {
+		t.Fatalf("since current: ok=%v changes=%v", ok, ch)
+	}
+	if _, _, ok := f.s.ChangesSince(context.Background(), 999); ok {
+		t.Fatal("unknown version reported ok")
+	}
+}

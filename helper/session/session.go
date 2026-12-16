@@ -29,6 +29,8 @@ const (
 	// maxSamplesPerBuild caps SyncTeX invocations (synctex.Samples) when
 	// mapping one build's changes; forwardWorkers run them in parallel.
 	maxSamplesPerBuild = 40
+	// maxSnaps is how many past versions ChangesSince can compare against.
+	maxSnaps = 30
 	forwardWorkers     = 4
 )
 
@@ -111,6 +113,9 @@ type Session struct {
 	pdfData   []byte
 	version   int
 	snap      map[string][]string // last successfully built text of each .tex
+	// snaps keeps the built text per PDF version (the last maxSnaps versions), so
+	// the viewer can ask what changed since a version it showed (ChangesSince).
+	snaps map[int]map[string][]string
 }
 
 // New creates a session. settingEngine is the plugin setting (any case).
@@ -448,12 +453,17 @@ func (s *Session) build(ctx context.Context) {
 	old := s.snap
 	s.snap = cur
 	v := s.version
+	if s.snaps == nil {
+		s.snaps = map[int]map[string][]string{}
+	}
+	s.snaps[v] = cur
+	delete(s.snaps, v-maxSnaps)
 	s.mu.Unlock()
 
 	// The viewer reloads on the build event; SyncTeX is slow (a process per
 	// sample), so the highlights follow once mapped, tagged with version v.
 	s.finish(BuildData{OK: true, Version: v, Engine: engine, Problems: res.Problems}, "idle")
-	changes := s.diff(ctx, old, cur, pdfPath, start)
+	changes := s.diff(ctx, old, cur, pdfPath, func(rel string) string { return s.claimHint(rel, start) })
 	if ctx.Err() != nil {
 		return
 	}
@@ -486,7 +496,7 @@ type forwardJob struct {
 // diff maps the changed lines of every .tex file to PDF boxes. It spends at
 // most maxSamplesPerBuild SyncTeX samples (ranges past the budget get no
 // box) and runs forwardWorkers mappings at a time.
-func (s *Session) diff(ctx context.Context, old, cur map[string][]string, pdf string, start time.Time) []ChangesData {
+func (s *Session) diff(ctx context.Context, old, cur map[string][]string, pdf string, by func(rel string) string) []ChangesData {
 	files := make([]string, 0, len(cur))
 	for rel := range cur {
 		files = append(files, rel)
@@ -505,7 +515,7 @@ func (s *Session) diff(ctx context.Context, old, cur map[string][]string, pdf st
 		if had && slices.Equal(prev, cur[rel]) {
 			continue
 		}
-		fc := fileChanges{rel: rel, by: s.claimHint(rel, start)}
+		fc := fileChanges{rel: rel, by: by(rel)}
 		for _, r := range edit.ChangedRanges(prev, cur[rel]) {
 			if n := synctex.Samples(r); n <= budget {
 				budget -= n
@@ -592,4 +602,29 @@ func (s *Session) keep(pdf string, data []byte, version int) string {
 	// Keep the previous version too: a reverse search may still be using it.
 	os.RemoveAll(filepath.Join(s.keptDir, fmt.Sprintf("v%d", version-2)))
 	return kept
+}
+
+// ChangesSince maps everything that changed in the sources between PDF
+// version since and the current one to boxes in the current PDF (By
+// "other": no one's edit is singled out). It returns the current version
+// the boxes belong to; ok is false if since is too old to compare with.
+func (s *Session) ChangesSince(ctx context.Context, since int) (changes []ChangesData, version int, ok bool) {
+	s.mu.Lock()
+	old, had := s.snaps[since]
+	cur, pdf, v := s.snap, s.pdfPath, s.version
+	s.mu.Unlock()
+	if !had || pdf == "" {
+		return nil, v, false
+	}
+	if since == v {
+		return []ChangesData{}, v, true
+	}
+	changes = s.diff(ctx, old, cur, pdf, func(string) string { return "other" })
+	for i := range changes {
+		changes[i].Version = v
+	}
+	if changes == nil {
+		changes = []ChangesData{}
+	}
+	return changes, v, true
 }
