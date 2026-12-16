@@ -33,6 +33,8 @@ let changeList = [];       // [{page, box, by}] changed while in the TeX view
 let changeIdx = -1;
 let visited = new Set();   // indexes of changeList stepped to with ‹ ›
 let sinceBase = 0;         // PDF version seen before the TeX view, while its edits are not all built
+let pageId = '';           // this page's id at the helper (for /unapplied)
+let reportedDirty = null;  // what the helper last heard about unapplied edits
 let sessionGen = null;     // the helper's session number (changes when another main file is opened)
 let live = [];             // highlights still fading: [{page, box, by, t0}]
 
@@ -450,7 +452,10 @@ function connect() {
   // The helper numbers its session; another number (another main file was
   // opened, from here or another window) means a different document: reload.
   es.addEventListener('session', (e) => {
-    const g = JSON.parse(e.data).gen;
+    const d = JSON.parse(e.data);
+    const g = d.gen;
+    pageId = d.page || '';
+    reportedDirty = null; // a new connection: tell it again
     if (sessionGen !== null && g !== sessionGen) location.reload();
     sessionGen = g;
     loadDoc();
@@ -464,6 +469,8 @@ function connect() {
     if (lastBuild) renderProblems(lastBuild);
   });
   es.addEventListener('build', (e) => onBuild(JSON.parse(e.data)));
+  // Claude tried to close this viewer while it holds unapplied edits.
+  es.addEventListener('flashApply', () => { tv.unapplied.some((f) => f()); });
   es.addEventListener('changes', (e) => {
     const c = JSON.parse(e.data);
     enqueue(() => drawChanges(c));
@@ -579,6 +586,15 @@ connect();
 setInterval(() => {
   if (ui.openFile.disabled) return; // its dialog is open
   const blocked = tv.unapplied.some((f) => f(false));
+  // Tell the helper whether this page holds unapplied edits, so closing the
+  // viewer (Claude's stop tool) can wait for them.
+  if (pageId && blocked !== reportedDirty) {
+    reportedDirty = blocked;
+    fetch('/unapplied', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ page: pageId, dirty: blocked }),
+    }).catch(() => { reportedDirty = null; });
+  }
   ui.openFile.classList.toggle('blocked', blocked);
   ui.openFile.dataset.tip = blocked ? 'Apply your edits first to open another file' : 'Open another main .tex file';
 }, 250);

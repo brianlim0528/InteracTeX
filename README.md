@@ -117,6 +117,12 @@ plugin.
   a document with you (default: only when you ask).
 - **Several documents** each get their own viewer (one Browser pane tab each);
   `/interactex stop` closes them all, and Claude can close one.
+- **How viewers end.** One you open with `/interactex`, or ask Claude for,
+  stays until you stop it or the session ends. One Claude opens on its own
+  (the automatic setting) also closes after 10 minutes with no window showing
+  it; asking for it yourself makes it stay. Claude can list the running
+  viewers (who opened each, how long it has had no window) and does not close
+  one where you have unapplied edits: its Apply button flashes instead.
 - **Your own browser:** the arrow button at the right end of the viewer's
   toolbar opens it in your default browser (Chrome, Edge, Safari...). In a
   terminal session `/interactex main.tex` answers a link instead of opening
@@ -131,8 +137,10 @@ plugin.
   this session) > a `% !TEX program = xelatex` magic comment in the main
   file > the plugin setting `engine` (in `/config`, or the install screen) >
   `pdflatex`.
-- Build files (`.aux`, `.log`, `.synctex.gz`, the PDF) are written next to
-  your main file, as a normal LaTeX run would.
+- Build files (`.aux`, `.log`, `.synctex.gz`, the PDF) go to a temporary
+  folder, not next to your main file: your project folder stays as you left
+  it. The folder is removed when the viewer closes (or, if it was killed, by
+  the next viewer that starts).
 - Click-to-edit works for files inside the project folder (the folder of the
   main file). Files pulled in with `\input` from **outside the project folder
   are not watched and cannot be edited** from the viewer.

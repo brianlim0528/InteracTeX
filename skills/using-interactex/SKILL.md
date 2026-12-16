@@ -22,11 +22,20 @@ in their own colour.
 - **When:** the tool's description says whether to open it only when the person
   asks, or as soon as you start working on a LaTeX document with them. That
   follows a setting the person chose, so go by the description.
+- **reason:** `"asked"` (the default) when the person asked for the viewer;
+  `"auto"` when you open it on your own. An auto-opened viewer closes by itself
+  after 10 minutes with no window showing it; one the person asked for (or
+  opened with `/interactex`) stays until it is stopped or the session ends.
+- **What is running:** `mcp__interactex__list` shows each viewer's file, who
+  opened it and so how it ends, how long it has run, how many windows show it
+  and whether any of them hold unapplied edits.
 - **Already open:** calling `open` again for the same document just shows it
   again (no second viewer). Different documents each get their own viewer.
 - **Close:** call `mcp__interactex__stop` with the main file to close that
-  viewer, or with no file to close all of them. The viewers also close by
-  themselves when the session ends.
+  viewer, or with no file to close all of them. A viewer whose window holds
+  edits the person has not applied stays open and its Apply button flashes:
+  tell the person, and pass `force: true` only if they say to drop the edits.
+  All viewers close by themselves when the session ends.
 - The person can do the same with `/interactex <file.tex>` and `/interactex stop`.
 
 ## Where it shows
@@ -43,9 +52,10 @@ in their own colour.
 
 ## Editing while the viewer is open
 
-- Save edits with your normal file tools. Do **not** run `pdflatex`, `xelatex`,
-  `latexmk` or similar yourself while a viewer is open: it is already compiling,
-  and a second compile in the same folder can clash with it.
+- Save edits with your normal file tools. There is no need to run `pdflatex`,
+  `xelatex` or `latexmk` yourself while a viewer is open: it compiles on every
+  save, into its own temporary folder (nothing is written next to the `.tex`
+  files).
 - The person may have the same paragraph open in the viewer's popup or TeX view.
   The viewer merges your edit into theirs, or shows both versions side by side
   when you both changed the same lines, and lets them choose. Keep edits focused

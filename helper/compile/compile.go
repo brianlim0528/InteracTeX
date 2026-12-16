@@ -39,6 +39,11 @@ type Result struct {
 type Runner struct {
 	LookPath func(string) (string, error)
 	Timeout  time.Duration
+	// OutDir, when set, receives everything the build writes (.aux, .log,
+	// .synctex.gz, the PDF, the bibliography files) instead of the project
+	// folder, which is then left untouched. The engine still runs in the
+	// project folder, so \input paths resolve as usual.
+	OutDir string
 }
 
 // DefaultTimeout is the per-process hang limit.
@@ -69,17 +74,27 @@ func (r Runner) Build(ctx context.Context, p project.Project, engine string) Res
 		return res
 	}
 
-	dir := p.Root
+	src := p.Root // where the engine runs
+	dir := p.Root // where its output goes
 	base := filepath.Base(p.Main)
 	job := strings.TrimSuffix(base, filepath.Ext(base))
+	args := append([]string{}, engineArgs...)
+	if r.OutDir != "" {
+		dir = r.OutDir
+		if err := mirrorDirs(p.Root, dir); err != nil {
+			res.Problems = []Problem{{Msg: "cannot prepare the build folder: " + err.Error()}}
+			return res
+		}
+		args = append(args, "-output-directory="+dir)
+	}
+	args = append(args, base)
 	logPath := filepath.Join(dir, job+".log")
 	res.PDF = filepath.Join(dir, job+".pdf")
-	args := append(append([]string{}, engineArgs...), base)
 
 	keyBefore := bibKey(dir, job)
 	bibDone := false
 	for pass := 1; pass <= maxPasses; pass++ {
-		_, err := r.exec(ctx, bin, args, dir)
+		_, err := r.exec(ctx, bin, args, src, nil)
 		log, _ := os.ReadFile(logPath)
 		if err != nil {
 			res.Problems = failure(engine, err, log, p)
@@ -93,7 +108,7 @@ func (r Runner) Build(ctx context.Context, p project.Project, engine string) Res
 			}
 			if tool != "" {
 				bibDone = true
-				if pr := r.runBib(ctx, lookPath, tool, job, dir); pr != nil {
+				if pr := r.runBib(ctx, lookPath, tool, job, dir, src); pr != nil {
 					res.Problems = append(res.Problems, *pr)
 					if ctx.Err() != nil {
 						return res
@@ -130,12 +145,20 @@ func failure(engine string, err error, log []byte, p project.Project) []Problem 
 	return probs
 }
 
-func (r Runner) runBib(ctx context.Context, lookPath func(string) (string, error), tool, job, dir string) *Problem {
+// runBib runs bibtex or biber in dir (where the .aux/.bcf are); the .bib and
+// .bst files are looked up in the project folder src too.
+func (r Runner) runBib(ctx context.Context, lookPath func(string) (string, error), tool, job, dir, src string) *Problem {
 	bin, err := lookPath(tool)
 	if err != nil {
 		return &Problem{Msg: tool + " not found; bibliography not updated"}
 	}
-	out, err := r.exec(ctx, bin, []string{job}, dir)
+	var env []string
+	if dir != src {
+		// A trailing list separator keeps the default search path after it.
+		sep := string(os.PathListSeparator)
+		env = []string{"BIBINPUTS=" + src + sep, "BSTINPUTS=" + src + sep}
+	}
+	out, err := r.exec(ctx, bin, []string{job}, dir, env)
 	if err != nil {
 		msg := strings.TrimSpace(string(out))
 		if i := strings.LastIndex(msg, "\n"); len(msg) > 400 && i >= 0 {
@@ -148,7 +171,7 @@ func (r Runner) runBib(ctx context.Context, lookPath func(string) (string, error
 
 // exec runs bin with a per-process timeout, killing the whole process tree
 // on timeout or cancellation. stdin is empty so a prompt cannot block.
-func (r Runner) exec(ctx context.Context, bin string, args []string, dir string) ([]byte, error) {
+func (r Runner) exec(ctx context.Context, bin string, args []string, dir string, env []string) ([]byte, error) {
 	timeout := r.Timeout
 	if timeout <= 0 {
 		timeout = DefaultTimeout
@@ -159,7 +182,7 @@ func (r Runner) exec(ctx context.Context, bin string, args []string, dir string)
 	cmd := exec.CommandContext(cctx, bin, args...)
 	cmd.Dir = dir
 	// TeX Live wraps log lines at 79 columns unless told otherwise.
-	cmd.Env = append(os.Environ(), "max_print_line=10000", "error_line=254", "half_error_line=238")
+	cmd.Env = append(append(os.Environ(), "max_print_line=10000", "error_line=254", "half_error_line=238"), env...)
 	var out bytes.Buffer
 	cmd.Stdout = &limitedBuffer{buf: &out, max: 64 << 10}
 	cmd.Stderr = cmd.Stdout
@@ -194,4 +217,35 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// mirrorDirs creates out and, inside it, every folder of the project that
+// holds a .tex file: \include writes each chapter's .aux next to where the
+// chapter is, relative to the output directory, and the engine does not
+// create those folders itself.
+func mirrorDirs(root, out string) error {
+	if err := os.MkdirAll(out, 0o700); err != nil {
+		return err
+	}
+	n := 0
+	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || path == root {
+			return nil
+		}
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") || n > 2000 {
+				return filepath.SkipDir
+			}
+			n++
+			return nil
+		}
+		if !strings.EqualFold(filepath.Ext(path), ".tex") {
+			return nil
+		}
+		rel, err := filepath.Rel(root, filepath.Dir(path))
+		if err != nil || rel == "." {
+			return nil
+		}
+		return os.MkdirAll(filepath.Join(out, rel), 0o700)
+	})
 }

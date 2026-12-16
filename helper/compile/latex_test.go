@@ -122,3 +122,47 @@ func TestBuildEngines(t *testing.T) {
 		})
 	}
 }
+
+// With OutDir, everything the build writes lands there and the project
+// folder gets nothing new: also with \include'd chapters and a bibliography.
+func TestBuildOutDir(t *testing.T) {
+	for _, fixture := range []string{"multi", "bib"} {
+		t.Run(fixture, func(t *testing.T) {
+			p := copyFixture(t, fixture)
+			before := listFiles(t, p.Root)
+			out := filepath.Join(t.TempDir(), "build")
+			res := Runner{OutDir: out}.Build(context.Background(), p, "pdflatex")
+			if !res.OK {
+				t.Fatalf("build failed: %+v", res)
+			}
+			if res.PDF != filepath.Join(out, "main.pdf") {
+				t.Errorf("PDF = %q", res.PDF)
+			}
+			mustExist(t, res.PDF)
+			mustExist(t, filepath.Join(out, "main.synctex.gz"))
+			if after := listFiles(t, p.Root); len(after) != len(before) {
+				t.Errorf("project folder changed: %v -> %v", before, after)
+			}
+			if fixture == "bib" {
+				mustExist(t, filepath.Join(out, "main.bbl"))
+				log, _ := os.ReadFile(filepath.Join(out, "main.log"))
+				if regexp.MustCompile(`Citation .* undefined`).Match(log) {
+					t.Fatalf("citation unresolved in final log")
+				}
+			}
+		})
+	}
+}
+
+func listFiles(t *testing.T, root string) []string {
+	t.Helper()
+	var out []string
+	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			rel, _ := filepath.Rel(root, path)
+			out = append(out, rel)
+		}
+		return nil
+	})
+	return out
+}

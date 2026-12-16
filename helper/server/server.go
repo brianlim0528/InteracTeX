@@ -43,6 +43,7 @@ type server struct {
 	gen      atomic.Int64                  // bumped on every switch; SSE clients reload on a change
 	genCh    atomic.Pointer[chan struct{}] // closed on a switch, ending old streams
 	b        synctex.Bridge
+	pages    *pages
 	token    string
 	secret   string
 
@@ -58,8 +59,23 @@ type server struct {
 // old one is stopped); nil disables switching.
 type Switcher func(main string) (*session.Session, error)
 
-func New(s *session.Session, b synctex.Bridge, token string, sw Switcher) http.Handler {
-	sv := &server{b: b, token: token, secret: randomHex(32), switchTo: sw}
+// Options are New's optional settings.
+type Options struct {
+	// Switch replaces the session with one for another main file (nil: the
+	// folder button is refused).
+	Switch Switcher
+	// IdleExit, when above zero, calls OnIdle once no viewer page has been
+	// connected for that long (a viewer Claude opened by itself). /idle
+	// changes it later.
+	IdleExit time.Duration
+	OnIdle   func()
+}
+
+func New(s *session.Session, b synctex.Bridge, token string, opts Options) http.Handler {
+	sv := &server{b: b, token: token, secret: randomHex(32), switchTo: opts.Switch, pages: newPages(opts.IdleExit)}
+	if opts.OnIdle != nil {
+		go sv.pages.watchIdle(15*time.Second, opts.OnIdle)
+	}
 	sv.cur.Store(s)
 	sv.links = map[string]bool{}
 	ch := make(chan struct{})
@@ -90,6 +106,10 @@ func New(s *session.Session, b synctex.Bridge, token string, sw Switcher) http.H
 	authed.HandleFunc("POST /pick", sv.pick)
 	authed.HandleFunc("POST /link", sv.link)
 	authed.HandleFunc("POST /browser", sv.browser)
+	authed.HandleFunc("POST /unapplied", sv.unapplied)
+	authed.HandleFunc("GET /status", sv.statusRoute)
+	authed.HandleFunc("POST /idle", sv.idle)
+	authed.HandleFunc("POST /flash-apply", sv.flashApply)
 	mux.Handle("/", sv.auth(authed))
 	return hostCheck(mux)
 }
@@ -223,6 +243,8 @@ func (sv *server) events(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ended := *sv.genCh.Load()
+	id, pg := sv.pages.add()
+	defer sv.pages.remove(id)
 	ch, cancel := sv.sess().Subscribe()
 	defer cancel()
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -230,7 +252,8 @@ func (sv *server) events(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	// Which session this stream belongs to: a viewer that sees the number
 	// change (after a switch, on reconnect) reloads.
-	fmt.Fprintf(w, "event: session\ndata: {\"gen\":%d}\n\n", sv.gen.Load())
+	// page: this connection's id, for /unapplied.
+	fmt.Fprintf(w, "event: session\ndata: {\"gen\":%d,\"page\":%q}\n\n", sv.gen.Load(), id)
 	fl.Flush()
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
@@ -240,6 +263,8 @@ func (sv *server) events(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-ended: // switched to another main file; the client reconnects
 			return
+		case <-pg.poke:
+			fmt.Fprint(w, "event: flashApply\ndata: {}\n\n")
 		case <-ping.C:
 			fmt.Fprint(w, ": ping\n\n")
 		case e := <-ch:

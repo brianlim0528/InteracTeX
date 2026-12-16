@@ -72,7 +72,7 @@ func setup(t *testing.T) *env {
 		e.argv = argv
 		return []byte(e.out), nil
 	}}
-	e.ts = httptest.NewServer(New(s, b, token, nil))
+	e.ts = httptest.NewServer(New(s, b, token, Options{}))
 	t.Cleanup(e.ts.Close)
 	return e
 }
@@ -388,7 +388,7 @@ func TestEventsSendsStatusOnConnect(t *testing.T) {
 		}
 		lines = append(lines, strings.TrimRight(l, "\n"))
 	}
-	if lines[0] != "event: session" || lines[1] != `data: {"gen":0}` {
+	if lines[0] != "event: session" || !strings.HasPrefix(lines[1], `data: {"gen":0,"page":`) {
 		t.Fatalf("session event = %q", lines[:3])
 	}
 	lines = lines[3:]
@@ -585,7 +585,7 @@ func TestSourceViewRoutes(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	ts := httptest.NewServer(New(e.s, b, token, nil))
+	ts := httptest.NewServer(New(e.s, b, token, Options{}))
 	defer ts.Close()
 	req, _ := http.NewRequest("POST", ts.URL+"/forward", strings.NewReader(`{"file":"main.tex","line":3}`))
 	req.Header.Set(tokenHeader, token)
@@ -680,7 +680,7 @@ func TestPickSwitchesSession(t *testing.T) {
 		}
 		return session.New(np, okBuilder{}, synctex.Bridge{}, ""), nil
 	}
-	ts := httptest.NewServer(New(e.s, synctex.Bridge{}, token, sw))
+	ts := httptest.NewServer(New(e.s, synctex.Bridge{}, token, Options{Switch: sw}))
 	defer ts.Close()
 	old := pickFile
 	defer func() { pickFile = old }()
@@ -771,5 +771,101 @@ func TestBrowserOpensDefaultBrowser(t *testing.T) {
 	defer func() { openURL = old }()
 	if r := e.post(t, "/browser", map[string]any{}); r.StatusCode != 200 || !strings.Contains(got, "/open?t=") {
 		t.Fatalf("browser: %d, opened %q", r.StatusCode, got)
+	}
+}
+
+// openPage connects a viewer page (an /events stream) and returns its id
+// and a reader of its events.
+func openPage(t *testing.T, url string) (string, *bufio.Reader, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "GET", url+"/events", nil)
+	req.Header.Set("X-Texview-Token", token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReader(resp.Body)
+	br.ReadString('\n') // event: session
+	data, _ := br.ReadString('\n')
+	var d struct{ Page string }
+	json.Unmarshal([]byte(strings.TrimPrefix(strings.TrimSpace(data), "data: ")), &d)
+	return d.Page, br, func() { cancel(); resp.Body.Close() }
+}
+
+func getStatus(t *testing.T, e *env) status {
+	t.Helper()
+	var st status
+	json.NewDecoder(e.do(t, "GET", "/status", "", auth).Body).Decode(&st)
+	return st
+}
+
+func TestPagesStatusUnappliedAndFlash(t *testing.T) {
+	e := setup(t)
+	if st := getStatus(t, e); st.Pages != 0 || st.IdleSeconds <= 0 {
+		t.Fatalf("no page yet: %+v", st)
+	}
+	id, br, closePage := openPage(t, e.ts.URL)
+	if id == "" {
+		t.Fatal("no page id in the session event")
+	}
+	if st := getStatus(t, e); st.Pages != 1 || st.Unapplied != 0 || st.IdleSeconds != 0 {
+		t.Fatalf("one page: %+v", st)
+	}
+	if r := e.post(t, "/unapplied", map[string]any{"page": id, "dirty": true}); r.StatusCode != 200 {
+		t.Fatalf("unapplied: %d", r.StatusCode)
+	}
+	if st := getStatus(t, e); st.Unapplied != 1 {
+		t.Fatalf("dirty page: %+v", st)
+	}
+	var d struct{ Flashed int }
+	json.NewDecoder(e.post(t, "/flash-apply", map[string]any{}).Body).Decode(&d)
+	if d.Flashed != 1 {
+		t.Fatalf("flashed %d pages", d.Flashed)
+	}
+	for {
+		l, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatal("no flashApply event")
+		}
+		if strings.HasPrefix(l, "event: flashApply") {
+			break
+		}
+	}
+	closePage()
+	deadline := time.Now().Add(2 * time.Second)
+	for getStatus(t, e).Pages != 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("page still counted after it closed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r := e.post(t, "/unapplied", map[string]any{"page": id, "dirty": false}); r.StatusCode != 404 {
+		t.Fatalf("closed page: %d", r.StatusCode)
+	}
+}
+
+func TestIdleExit(t *testing.T) {
+	ps := newPages(30 * time.Millisecond)
+	idled := make(chan struct{})
+	go ps.watchIdle(10*time.Millisecond, func() { close(idled) })
+	select {
+	case <-idled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no idle exit with no page connected")
+	}
+
+	// A connected page keeps it alive; so does a limit of 0.
+	ps = newPages(30 * time.Millisecond)
+	id, _ := ps.add()
+	time.Sleep(60 * time.Millisecond)
+	if ps.idledOut() {
+		t.Fatal("idled out with a page connected")
+	}
+	ps.remove(id)
+	ps.setLimit(0)
+	time.Sleep(60 * time.Millisecond)
+	if ps.idledOut() {
+		t.Fatal("idled out with no limit")
 	}
 }

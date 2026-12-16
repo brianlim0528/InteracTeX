@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -12,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -33,6 +36,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 	fs.SetOutput(os.Stderr)
 	mainFile := fs.String("main", "", "path to the main .tex file")
 	engine := fs.String("engine", "", "default LaTeX engine (pdflatex, xelatex, lualatex)")
+	idleExit := fs.Float64("idle-exit", 0, "exit after this many minutes with no viewer page connected (0: never)")
 	version := fs.Bool("version", false, "print version and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -91,13 +95,26 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 	}
 
 	bridge := synctex.Bridge{}
-	sess := session.New(p, compile.Runner{}, bridge, *engine)
+	// Builds write their .aux, .log, PDF and so on here, not next to the
+	// document: one folder per main file, all removed when the helper exits
+	// (or, if it is killed, by the next helper: the name carries the pid).
+	buildRoot, err := os.MkdirTemp("", fmt.Sprintf("interactex-%d-build-*", os.Getpid()))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "interactex:", err)
+		return 1
+	}
+	defer os.RemoveAll(buildRoot)
+	runner := func(p project.Project) compile.Runner {
+		sum := sha256.Sum256([]byte(strings.ToLower(p.Main)))
+		return compile.Runner{OutDir: filepath.Join(buildRoot, hex.EncodeToString(sum[:6]))}
+	}
+	sess := session.New(p, runner(p), bridge, *engine)
 	switchTo := func(path string) (*session.Session, error) {
 		np, err := project.Open(path)
 		if err != nil {
 			return nil, err
 		}
-		ns := session.New(np, compile.Runner{}, bridge, *engine)
+		ns := session.New(np, runner(np), bridge, *engine)
 		runSession(ns)
 		// Tell the mod, which keys viewers by main file.
 		line, _ := json.Marshal(struct {
@@ -109,7 +126,11 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 		return ns, nil
 	}
 	srv := &http.Server{
-		Handler:           server.New(sess, bridge, token, switchTo),
+		Handler: server.New(sess, bridge, token, server.Options{
+			Switch:   switchTo,
+			IdleExit: time.Duration(*idleExit * float64(time.Minute)),
+			OnIdle:   cancel,
+		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	if stdin != nil {

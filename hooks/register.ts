@@ -18,9 +18,19 @@ type Helper = {
   port: number
   exited: Promise<void>
   isAlive: boolean
+  // Who opened it, which says how it ends: 'you' (/interactex) and 'claude'
+  // (the person asked Claude) stay until stopped or the session ends;
+  // 'auto' (Claude by itself, under the autoOpen setting) also closes after
+  // AUTO_IDLE_MINUTES with no viewer window open.
+  origin: Origin
+  started: number
 }
 
 const ENGINES = ['pdflatex', 'xelatex', 'lualatex']
+type Origin = 'you' | 'claude' | 'auto'
+// How long a viewer Claude opened by itself stays with no window showing it.
+const AUTO_IDLE_MINUTES = 10
+
 const NAME = 'interactex' // the plugin, command and binary name
 const DISPLAY = 'InteracTeX'
 // The autoOpen setting's value that lets Claude open a viewer on its own.
@@ -176,14 +186,14 @@ function switched(h: Helper, line: string): void {
   if (!other?.isAlive) helpers.set(norm(h.main), h)
 }
 
-async function start($: $, main: string, engine: string): Promise<Helper> {
+async function start($: $, main: string, engine: string, origin: Origin): Promise<Helper> {
   if (!binary) binary = await pickBinary($)
   if (unsupported) throw new Error(unsupported)
   if (!(await $.fs.exists(binary))) {
     throw new Error(`the helper binary is missing: ${binary}`)
   }
   const { token: child } = await $.process.open({
-    argv: [binary, '--main', main, '--engine', engine],
+    argv: [binary, '--main', main, '--engine', engine, ...(origin === 'auto' ? ['--idle-exit', String(AUTO_IDLE_MINUTES)] : [])],
     cwd: dirname(main),
   })
   const timeout = $.clock.sleep(START_TIMEOUT_MS).then(() => ({ line: undefined, err: 'timed out waiting for the helper to start' }))
@@ -215,6 +225,8 @@ async function start($: $, main: string, engine: string): Promise<Helper> {
     port: info.port,
     exited: Promise.resolve(),
     isAlive: true,
+    origin,
+    started: Date.now(),
   }
   h.exited = drain($, h)
   return h
@@ -256,20 +268,24 @@ async function openViewer($: $, url: string): Promise<boolean> {
 // ensure returns the running helper for the file the user typed, starting
 // one if needed. Helpers are keyed by the main file the helper resolved, so
 // a chapter file with `% !TEX root` and its main file share one helper.
-async function ensure($: $, typed: string, engine: string): Promise<{ h: Helper; isReused: boolean }> {
+async function ensure($: $, typed: string, engine: string, origin: Origin): Promise<{ h: Helper; isReused: boolean }> {
   const typedKey = norm(typed)
   const known = helpers.get(aliases.get(typedKey) ?? typedKey)
-  if (known?.isAlive) return { h: known, isReused: true }
+  if (known?.isAlive) {
+    await adopt($, known, origin)
+    return { h: known, isReused: true }
+  }
   const inFlight = pending.get(typedKey)
   if (inFlight) return inFlight
   const p = (async () => {
-    const fresh = await start($, typed, engine)
+    const fresh = await start($, typed, engine, origin)
     const key = norm(fresh.main)
     aliases.set(typedKey, key)
     const existing = helpers.get(key)
     if (existing?.isAlive) {
       // Same project already running (reached via another file): keep it.
       await stop($, fresh)
+      await adopt($, existing, origin)
       return { h: existing, isReused: true }
     }
     helpers.set(key, fresh)
@@ -281,6 +297,14 @@ async function ensure($: $, typed: string, engine: string): Promise<{ h: Helper;
   } finally {
     pending.delete(typedKey)
   }
+}
+
+// adopt: a viewer Claude opened by itself that the person now asks for
+// (the command, or asking Claude) becomes theirs and no longer idles out.
+async function adopt($: $, h: Helper, origin: Origin): Promise<void> {
+  if (h.origin !== 'auto' || origin === 'auto') return
+  h.origin = origin
+  await helperPost($, h, '/idle', { minutes: 0 })
 }
 
 // helperPost calls one of the helper's own routes (signed with its token).
@@ -311,8 +335,8 @@ type Where = 'pane' | 'browser'
 // desktop app's Browser pane, or in the system's default browser; where there
 // is no pane (a terminal) it answers a link for any browser. It answers
 // what to tell the person.
-async function view($: $, typed: string, engine: string, where: Where = 'pane'): Promise<{ text: string; url?: string }> {
-  const { h, isReused } = await ensure($, typed, engine)
+async function view($: $, typed: string, engine: string, origin: Origin, where: Where = 'pane'): Promise<{ text: string; url?: string }> {
+  const { h, isReused } = await ensure($, typed, engine, origin)
   const name = basename(h.main)
   const verb = isReused ? 'reopened' : 'showing'
   if (where === 'pane' && (await openViewer($, isReused ? await freshLink($, h) : h.url))) {
@@ -336,15 +360,74 @@ async function view($: $, typed: string, engine: string, where: Where = 'pane'):
 
 // stopViewers stops the viewer for one main file (or a file it includes), or
 // all of them; it answers what to tell the person.
-async function stopViewers($: $, file?: string): Promise<string> {
+async function stopViewers($: $, file?: string, careful = false): Promise<string> {
   let all = [...helpers.values()].filter((h) => h.isAlive)
   if (file) {
     const key = norm(file)
     all = all.filter((h) => norm(h.main) === key || key.startsWith(h.root + '/') || basename(h.main).toLowerCase() === basename(file).toLowerCase())
   }
   if (all.length === 0) return `${DISPLAY}: no viewer${file ? ` for ${file}` : ''} is running.`
+  // careful (Claude's stop without force): a viewer whose window holds
+  // unapplied edits stays open, and its Apply buttons flash.
+  const kept: Helper[] = []
+  if (careful) {
+    for (const h of all) {
+      const st = await helperGet($, h, '/status')
+      if (Number(st?.unapplied) > 0) {
+        kept.push(h)
+        await helperPost($, h, '/flash-apply')
+      }
+    }
+    all = all.filter((h) => !kept.includes(h))
+  }
   await Promise.all(all.map((h) => stop($, h)))
-  return `${DISPLAY}: stopped ${all.length === 1 ? `the viewer for ${basename(all[0]!.main)}` : `${all.length} viewers`}.`
+  const parts: string[] = []
+  if (all.length) parts.push(`stopped ${all.length === 1 ? `the viewer for ${basename(all[0]!.main)}` : `${all.length} viewers`}`)
+  if (kept.length) {
+    parts.push(`left ${kept.map((h) => basename(h.main)).join(', ')} open: the person has unapplied edits there (its Apply button is flashing). ` +
+      'Ask them to apply or discard them; call stop again with force: true only if they say to drop them')
+  }
+  return `${DISPLAY}: ${parts.join('; ')}.`
+}
+
+// helperGet reads one of the helper's own routes.
+async function helperGet($: $, h: Helper, route: string): Promise<Record<string, unknown> | undefined> {
+  try {
+    const r = await $.http.fetch(`http://127.0.0.1:${h.port}${route}`, {
+      method: 'GET',
+      headers: { 'X-Texview-Token': h.token },
+      timeoutMs: 5000,
+    })
+    return r.ok ? (JSON.parse(r.text) as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const ORIGIN_TEXT: Record<Origin, string> = {
+  you: 'opened by the person (/interactex); stays until stopped',
+  claude: 'opened by Claude at the person\'s request; stays until stopped',
+  auto: `opened by Claude on its own; closes after ${AUTO_IDLE_MINUTES} minutes with no window showing it`,
+}
+
+// listViewers describes every running viewer, for the list tool.
+async function listViewers($: $): Promise<string> {
+  const live = [...helpers.values()].filter((h) => h.isAlive)
+  if (!live.length) return `${DISPLAY}: no viewer is running.`
+  const lines = await Promise.all(live.map(async (h) => {
+    const st = await helperGet($, h, '/status')
+    const main = typeof st?.main === 'string' ? st.main : h.main
+    const min = (ms: number) => `${Math.max(0, Math.round(ms / 60000))} min`
+    let state = 'state unknown'
+    if (st) {
+      const pages = Number(st.pages)
+      state = pages > 0
+        ? `${pages} window${pages === 1 ? '' : 's'} open${Number(st.unapplied) > 0 ? `, unapplied edits in ${st.unapplied}` : ''}`
+        : `no window open for ${min(Number(st.idleSeconds) * 1000)}`
+    }
+    return `- ${main}: ${ORIGIN_TEXT[h.origin]}; running ${min(Date.now() - h.started)}; ${state}.`
+  }))
+  return `${DISPLAY} viewers running:\n${lines.join('\n')}`
 }
 
 function running(): string {
@@ -378,8 +461,8 @@ export const register: Register = (on, options) => {
     // Tools, so Claude can open and close viewers without the person typing
     // the command. When to open one on its own follows the autoOpen setting.
     const when = autoOpen
-      ? 'The person turned on automatic opening: call it on your own as soon as you start working on a LaTeX document with them ' +
-        '(editing or writing its .tex files), unless a viewer for that document is already open.'
+      ? 'The person turned on automatic opening: call it on your own (with reason "auto") as soon as you start working on a LaTeX document with them ' +
+        '(editing or writing its .tex files), unless a viewer for that document is already open. When the person asks for it, use reason "asked".'
       : 'Call it when the person asks to see, preview or render the PDF of a .tex document, or to edit it interactively; ' +
         'do not open it on your own just because a .tex file is being edited.'
     await $.tool.register({
@@ -400,6 +483,11 @@ export const register: Register = (on, options) => {
         type: 'object',
         properties: {
           file: { type: 'string', description: 'The main .tex file, absolute or relative to the working directory.' },
+          reason: {
+            type: 'string',
+            enum: ['asked', 'auto'],
+            description: `asked (default): the person asked for the viewer; it stays until stopped. auto: you open it on your own (automatic opening is on); it closes by itself after ${AUTO_IDLE_MINUTES} minutes with no window showing it.`,
+          },
           where: {
             type: 'string',
             enum: ['pane', 'browser'],
@@ -414,15 +502,35 @@ export const register: Register = (on, options) => {
       title: 'Stop InteracTeX viewer',
       description:
         `Closes ${DISPLAY} viewers: the one for the given .tex file, or all of them when no file is given. ` +
-        'Call it when the person asks to close or stop the PDF viewer, or is done with the document.',
+        'Call it when the person asks to close or stop the PDF viewer, or is done with the document. ' +
+        'A viewer whose window holds edits the person has not applied stays open (its Apply button flashes) unless force is true.',
       searchHint: 'latex pdf viewer close stop interactex',
       isDeferred: false,
       inputSchema: {
         type: 'object',
-        properties: { file: { type: 'string', description: 'The main .tex file whose viewer to close; leave out to close all.' } },
+        properties: {
+          file: { type: 'string', description: 'The main .tex file whose viewer to close; leave out to close all.' },
+          force: { type: 'boolean', description: 'Close even a viewer where the person has unapplied edits (they are lost). Only when the person said to drop them.' },
+        },
       },
     })
+    await $.tool.register({
+      name: 'list',
+      title: 'List InteracTeX viewers',
+      description:
+        `Lists the running ${DISPLAY} viewers: each one's main .tex file, who opened it (the person, Claude at their request, or ` +
+        'Claude on its own) and so how it will end, how long it has run, how many windows show it and whether any hold unapplied edits.',
+      searchHint: 'latex pdf viewer list running interactex',
+      isReadOnly: true,
+      isDeferred: false,
+      inputSchema: { type: 'object', properties: {} },
+    })
     return next(e)
+  })
+
+  on('tool.run', { tool: 'mcp__interactex__list' }, async ($) => {
+    const text = await listViewers($)
+    return { result: { text }, content: [{ type: 'text', text }] }
   })
 
   on('command.run', { command: 'interactex' }, async ($, e) => {
@@ -432,20 +540,21 @@ export const register: Register = (on, options) => {
     const { main, error } = await resolveTex($, arg)
     if (!main) return { text: error! }
     try {
-      return await view($, main, engine)
+      return await view($, main, engine, 'you')
     } catch (err) {
       return { text: `${DISPLAY}: could not start the viewer: ${(err as Error).message}` }
     }
   })
 
   on('tool.run', { tool: 'mcp__interactex__open' }, async ($, e) => {
-    const args = e as unknown as { file?: unknown; where?: unknown }
+    const args = e as unknown as { file?: unknown; where?: unknown; reason?: unknown }
     const file = typeof args.file === 'string' ? unquote(args.file) : ''
     if (!file) return { deny: 'Give the main .tex file to open.' }
     const { main, error } = await resolveTex($, file)
     if (!main) return { deny: error! }
     try {
-      const r = await view($, main, engine, args.where === 'browser' ? 'browser' : 'pane')
+      const origin: Origin = args.reason === 'auto' ? 'auto' : 'claude'
+      const r = await view($, main, engine, origin, args.where === 'browser' ? 'browser' : 'pane')
       const text = r.url && !/default browser/.test(r.text)
         ? `${r.text}\nTell the person this link; it works once, in any browser.`
         : r.text
@@ -456,9 +565,9 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.run', { tool: 'mcp__interactex__stop' }, async ($, e) => {
-    const args = e as unknown as { file?: unknown }
+    const args = e as unknown as { file?: unknown; force?: unknown }
     const file = typeof args.file === 'string' && args.file ? unquote(args.file) : undefined
-    const text = await stopViewers($, file)
+    const text = await stopViewers($, file, args.force !== true)
     return { result: { text }, content: [{ type: 'text', text }] }
   })
 
