@@ -64,6 +64,9 @@ func New(s *session.Session, b synctex.Bridge, token string) http.Handler {
 	authed.HandleFunc("POST /reverse", sv.reverse)
 	authed.HandleFunc("POST /block", sv.block)
 	authed.HandleFunc("POST /save", sv.save)
+	authed.HandleFunc("GET /files", sv.files)
+	authed.HandleFunc("POST /file", sv.file)
+	authed.HandleFunc("POST /forward", sv.forward)
 	authed.HandleFunc("POST /engine", sv.engine)
 	authed.HandleFunc("POST /hint", sv.hint)
 	mux.Handle("/", sv.auth(authed))
@@ -409,4 +412,94 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func jsonError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// files lists the project's editable sources, main file first.
+func (sv *server) files(w http.ResponseWriter, r *http.Request) {
+	p := sv.s.Project()
+	mainRel, _ := p.Rel(p.Main)
+	out := []string{mainRel}
+	for _, f := range sv.s.Files() {
+		if f != mainRel {
+			if _, _, err := sv.editable(f); err == nil {
+				out = append(out, f)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"main": mainRel, "files": out})
+}
+
+// file returns a whole source file for the source view, as one block that
+// /save can replace (lines joined with "\n", like /block).
+func (sv *server) file(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File string `json:"file"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	abs, rel, err := sv.editable(req.File)
+	if err != nil {
+		jsonError(w, http.StatusForbidden, "source is not an editable project file")
+		return
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		jsonError(w, http.StatusNotFound, "cannot read source")
+		return
+	}
+	lines, _ := edit.SplitLines(data)
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"file":  rel,
+		"block": blockJSON{1, len(lines), strings.Join(lines, "\n")},
+	})
+}
+
+// forward maps file:line to boxes in the shown PDF (source view -> PDF).
+func (sv *server) forward(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File string `json:"file"`
+		Line int    `json:"line"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if req.Line < 1 {
+		jsonError(w, http.StatusBadRequest, "invalid line")
+		return
+	}
+	_, rel, err := sv.editable(req.File)
+	if err != nil {
+		jsonError(w, http.StatusForbidden, "source is not an editable project file")
+		return
+	}
+	pdf, _ := sv.s.PDF()
+	if pdf == "" {
+		jsonError(w, http.StatusServiceUnavailable, "no PDF yet")
+		return
+	}
+	// Blank and markup-only lines have no place of their own: try the
+	// nearest lines below, then above.
+	var boxes []synctex.Box
+	for _, d := range []int{0, 1, 2, 3, 4, 5, -1, -2, -3, -4, -5} {
+		n := req.Line + d
+		if n < 1 {
+			continue
+		}
+		if bs, err := sv.b.Forward(r.Context(), sv.s.Project(), pdf, rel, edit.LineRange{Start: n, End: n}); err == nil && len(bs) > 0 {
+			boxes = bs
+			break
+		}
+		if r.Context().Err() != nil {
+			return
+		}
+	}
+	if len(boxes) == 0 {
+		jsonError(w, http.StatusNotFound, "that line has no place in the PDF")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"boxes": boxes})
 }

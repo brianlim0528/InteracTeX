@@ -5,11 +5,19 @@ import { latexToHTML, MATH_ENVS } from './preview.js';
 const tv = window.texview;
 const viewer = document.getElementById('viewer');
 
-// The popup width is kept in a cookie, not localStorage: each helper runs on a
-// new port (a new origin for storage), but cookies are shared across ports.
-const WIDTH_KEY = 'texview_popup_width';
-const getWidth = () => Number((document.cookie.match(new RegExp(`(?:^|; )${WIDTH_KEY}=(\\d+)`)) || [])[1]);
-const setWidth = (w) => { document.cookie = `${WIDTH_KEY}=${w}; path=/; max-age=31536000; SameSite=Strict`; };
+// Popup width and position are kept in cookies, not localStorage: each
+// helper runs on a new port (a new origin for storage), but cookies are
+// shared across ports.
+const getPref = (k) => (document.cookie.match(new RegExp(`(?:^|; )texview_${k}=([^;]*)`)) || [])[1];
+const setPref = (k, v) => { document.cookie = `texview_${k}=${v}; path=/; max-age=31536000; SameSite=Strict`; };
+const getWidth = () => Number(getPref('popup_width'));
+const setWidth = (w) => setPref('popup_width', w);
+// Position as fractions of the window, so it survives a resized pane.
+const getPos = () => {
+  const m = /^([\d.]+)_([\d.]+)$/.exec(getPref('popup_pos') || '');
+  return m ? { fx: Number(m[1]), fy: Number(m[2]) } : null;
+};
+const setPos = (left, top) => setPref('popup_pos', `${(left / innerWidth).toFixed(4)}_${(top / innerHeight).toFixed(4)}`);
 const DELIMITERS = [
   { left: '$$', right: '$$', display: true },
   { left: '\\[', right: '\\]', display: true },
@@ -65,7 +73,11 @@ function place(root, target) {
   const w = root.offsetWidth;
   const h = root.offsetHeight;
   let left, top;
-  if (target.clientX !== undefined) {
+  const pos = getPos();
+  if (pos) { // where the user last dragged it
+    left = pos.fx * innerWidth;
+    top = pos.fy * innerHeight;
+  } else if (target.clientX !== undefined) {
     left = target.clientX;
     if (left + w > innerWidth - m) left = target.clientX - w; // flip left
     top = target.clientY + 14;
@@ -97,6 +109,10 @@ function updateButton(st) {
   st.saveBtn.classList.toggle('applied', applied);
   st.saveBtn.disabled = !st.data || st.busy || st.conflict || (!applied && !dirty(st));
   st.saveBtn.title = applied ? 'Applied to the file. Click to close.' : 'Apply to the file and close (Ctrl+Enter applies and stays open)';
+  // Leaving drops unapplied edits, so it is "Cancel" then, else "Close".
+  const leave = dirty(st) ? 'Cancel' : 'Close';
+  st.cancelBtn.textContent = leave;
+  st.hintEsc.textContent = ` · Esc ${leave.toLowerCase()}`;
 }
 
 function showBlock(st, data) {
@@ -298,7 +314,8 @@ async function open(target) {
   const hint = el('span', 'pp-hint');
   st.hintApply = el('span', 'pp-hint-apply', 'Ctrl+Enter apply');
   st.hintApply.addEventListener('animationend', () => st.hintApply.classList.remove('flash'));
-  hint.append(st.hintApply, ' · Esc close');
+  st.hintEsc = el('span', '', ' · Esc close');
+  hint.append(st.hintApply, st.hintEsc);
   head.append(st.loc, el('span', 'grow'), hint);
   // The grey lines around the block are clickable: ▲ / ▼ moves the editor
   // to the previous / next block (only once the current edits are applied).
@@ -332,7 +349,8 @@ async function open(target) {
   st.preview = el('div', 'pp-preview');
   st.msg = el('div', 'pp-msg');
   const actions = el('div', 'pp-actions');
-  const cancelBtn = el('button', '', 'Cancel');
+  const cancelBtn = el('button', '', 'Close');
+  st.cancelBtn = cancelBtn;
   st.saveBtn = el('button', 'primary', 'Apply');
   st.saveBtn.disabled = true;
   actions.append(cancelBtn, st.saveBtn);
@@ -355,7 +373,7 @@ async function open(target) {
     root.style.left = `${Math.max(m, Math.min(s.x + dx, innerWidth - root.offsetWidth - m))}px`;
     root.style.top = `${Math.max(m, Math.min(s.y + dy, innerHeight - root.offsetHeight - m))}px`;
     st.moved = true;
-  });
+  }, () => setPos(root.offsetLeft, root.offsetTop));
   dragging(grip, () => true, () => {
     const r = root.getBoundingClientRect();
     return { w: r.width, h: r.height, left: r.left, top: r.top };

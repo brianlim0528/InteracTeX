@@ -105,6 +105,7 @@ type Session struct {
 	subs      map[chan Event]struct{}
 	state     string
 	warning   string
+	files     []string // watched sources, project-relative, from the last poll
 	lastBuild *BuildData
 	pdfPath   string
 	pdfData   []byte
@@ -128,6 +129,14 @@ func New(p project.Project, builder Builder, mapper Mapper, settingEngine string
 
 // Project returns the session's project.
 func (s *Session) Project() project.Project { return s.p }
+
+// Files returns the watched source files (project-relative, sorted) seen by
+// the last poll.
+func (s *Session) Files() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.files...)
+}
 
 // PDF returns the path of the last good PDF (for SyncTeX) and its version
 // (0 before the first good build).
@@ -274,11 +283,17 @@ func (s *Session) poll() (map[string]fileStat, time.Duration) {
 		warning = fmt.Sprintf("This folder holds more than %d files, so texview watches only the first %d. "+
 			"Move the document into its own folder.", maxScanFiles, maxScanFiles)
 	}
+	files := make([]string, 0, len(stats))
+	for rel := range stats {
+		files = append(files, rel)
+	}
+	sort.Strings(files)
 	s.mu.Lock()
 	if warning != s.warning {
 		s.warning = warning
 		s.emitLocked(Event{"status", StatusData{s.state, warning}})
 	}
+	s.files = files
 	s.mu.Unlock()
 	return stats, next
 }

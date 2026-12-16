@@ -41,6 +41,7 @@ button, select { font: inherit; }
 #problems li.link:hover { background: #ffe3e0; }
 #problems .loc { color: #b3261e; margin-right: 8px; }
 
+#views { flex: 1; position: relative; min-height: 0; display: flex; }
 #viewer { flex: 1; position: relative; overflow: auto; }
 #pages { display: flex; flex-direction: column; align-items: center; padding: 12px 0; gap: 12px; }
 .page { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); cursor: text; }
@@ -54,6 +55,7 @@ button, select { font: inherit; }
 }
 .hl-other  { background: rgba(255, 200, 0, .45); outline: 1px solid rgba(220, 160, 0, .7); }
 .hl-claude { background: rgba(140, 110, 255, .38); outline: 1px solid rgba(110, 80, 230, .7); }
+.hl-nav    { background: rgba(47, 111, 219, .18); outline: 2px solid rgba(47, 111, 219, .8); }
 
 #message {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -144,3 +146,38 @@ body.pp-dragging, body.pp-dragging * { user-select: none !important; }
 /* keep each arrow at the outer edge, next to the neighbouring text */
 .pp-nav.pp-next { align-items: flex-end; }
 .pp-nav.pp-prev { align-items: flex-start; }
+
+/* PDF / TeX view switch */
+#view-switch { display: inline-flex; }
+#view-switch button { border: 1px solid #aaa; background: #fff; color: #444; padding: 2px 10px; }
+#view-switch button:first-child { border-radius: 4px 0 0 4px; }
+#view-switch button:last-child { border-radius: 0 4px 4px 0; border-left: 0; }
+#view-switch button.on { background: #2f6fdb; border-color: #2459b0; color: #fff; }
+body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fit, body.mode-source #zoom-in { display: none; }
+
+/* source view: lies over the PDF (which keeps its layout and scroll) */
+#source {
+  position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column;
+  background: #fff; color: #222;
+}
+#source[hidden] { display: none; }
+#src-bar { display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: #fafafa; border-bottom: 1px solid #ddd; flex: none; }
+#src-bar .grow { flex: 1; }
+#src-file { max-width: 50%; }
+#src-state.pending { color: #b26a00; font-weight: 600; }
+#src-apply { padding: 3px 12px; cursor: pointer; background: #2f6fdb; color: #fff; border: 1px solid #2459b0; border-radius: 3px; }
+#src-apply:disabled { opacity: .5; cursor: default; }
+#src-apply.applied { background: #2e9d4f; border-color: #237a3d; opacity: 1; }
+#src-warn { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; background: #fff3cd; border-bottom: 1px solid #e0c060; flex: none; }
+#src-warn[hidden] { display: none; }
+#src-warn button { cursor: pointer; }
+#src-editor { flex: 1; min-height: 0; display: flex; font: 13px/18px ui-monospace, Consolas, monospace; }
+#src-gutter {
+  margin: 0; padding: 6px 8px 6px 6px; min-width: 3.5em; text-align: right; color: #999; background: #f6f6f6;
+  border-right: 1px solid #e3e3e3; overflow: hidden; user-select: none; font: inherit; white-space: pre;
+  padding-bottom: 30px; /* room for the editor's horizontal scrollbar */
+}
+#src-text {
+  flex: 1; margin: 0; padding: 6px 10px; border: 0; outline: none; resize: none; font: inherit;
+  white-space: pre; overflow: auto; tab-size: 4; color: #222; background: #fff;
+}

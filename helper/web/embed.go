@@ -8,7 +8,7 @@ import (
 
 // FS is served at / (index.html) and /static/*.
 //
-//go:embed index.html app.js editor.js preview.js style.css vendor
+//go:embed index.html app.js editor.js preview.js source.js style.css vendor
 var FS embed.FS
 
 func init() {

@@ -17,12 +17,18 @@ beside the chat.
   preview that reads like the PDF (paragraphs, headings, bold/italic, lists, and
   KaTeX for math). Edits stay in the editor until you apply them: **Apply**
   writes them to the file and closes; **Ctrl+Enter** writes them and keeps the
-  editor open (the button turns green, "✓ Applied"). **Cancel** or **Esc**
-  closes and drops anything not yet applied. Click the grey ▲ / ▼ lines above
+  editor open (the button turns green, "✓ Applied"). **Cancel** / **Esc** (shown as
+  **Close** when nothing is unapplied) closes and drops anything not yet applied. Click the grey ▲ / ▼ lines above
   and below to move to the previous / next paragraph (apply first). Drag the
   top bar to move the editor and its bottom-right corner to resize it; texview
-  remembers the width. If the file changed meanwhile, nothing is overwritten:
+  remembers its width and position. If the file changed meanwhile, nothing is overwritten:
   the editor says so and lets you reload that part.
+- **PDF ⇄ TeX.** The PDF / TeX switch in the toolbar swaps the PDF for an editor
+  of the .tex source (any file of the project, from the file menu) and back,
+  keeping your place: the source opens at the line in the middle of the PDF
+  view, and going back scrolls the PDF to the line you were on. Edits there work
+  like the popup: **Ctrl+Enter** or **Apply** writes the file ("✓ Applied");
+  switching away with unapplied edits asks whether to apply or discard them.
 - **Errors stay visible.** A failed build shows a red bar with the problems
   (click one to edit that line) and keeps the last good PDF on screen.
 

@@ -13,6 +13,9 @@
   <span id="spinner" class="spinner" hidden title="Compiling"></span>
   <span id="state">Connecting…</span>
   <span class="grow"></span>
+  <span id="view-switch" role="group" aria-label="View">
+    <button id="view-pdf" class="on" title="Show the PDF (keeps your place)">PDF</button><button id="view-src" title="Show the .tex source (keeps your place)">TeX</button>
+  </span>
   <span id="changes" hidden>
     <button id="chg-prev" title="Previous change">‹</button>
     <span id="chg-label"></span>
@@ -31,13 +34,30 @@
   <button id="errorbar-toggle"></button>
   <ul id="problems" hidden></ul>
 </div>
+<div id="views">
 <main id="viewer">
   <div id="pages"></div>
   <div id="message" hidden></div>
 </main>
+<section id="source" hidden>
+  <div id="src-bar">
+    <select id="src-file" title="Source file"></select>
+    <span id="src-state"></span>
+    <span class="grow"></span>
+    <span id="src-hint" class="pp-hint"><span id="src-hint-apply" class="pp-hint-apply">Ctrl+Enter apply</span></span>
+    <button id="src-apply" class="primary" disabled>Apply</button>
+  </div>
+  <div id="src-warn" hidden></div>
+  <div id="src-editor">
+    <pre id="src-gutter" aria-hidden="true"></pre>
+    <textarea id="src-text" wrap="off" spellcheck="false"></textarea>
+  </div>
+</section>
+</div>
 <script src="/static/vendor/katex/katex.min.js" defer></script>
 <script src="/static/vendor/katex/auto-render.min.js" defer></script>
 <script type="module" src="/static/app.js"></script>
 <script type="module" src="/static/editor.js"></script>
+<script type="module" src="/static/source.js"></script>
 </body>
 </html>

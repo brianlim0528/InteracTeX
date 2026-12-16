@@ -524,3 +524,76 @@ func TestBlockByFileLine(t *testing.T) {
 		t.Fatalf("line 0: %d", r.StatusCode)
 	}
 }
+
+// TestSourceViewRoutes: /files lists sources main-first, /file returns a
+// whole file as a block that /save replaces, /forward maps a line (falling
+// back to a nearby line when the exact one has no box).
+func TestSourceViewRoutes(t *testing.T) {
+	e := setup(t)
+	os.WriteFile(filepath.Join(e.p.Root, "notes.txt"), []byte("x"), 0o644)
+	var files struct {
+		Main  string   `json:"main"`
+		Files []string `json:"files"`
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; {
+		r := e.do(t, "GET", "/files", "", auth)
+		json.NewDecoder(r.Body).Decode(&files)
+		if len(files.Files) == 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if files.Main != "main.tex" || strings.Join(files.Files, ",") != "main.tex,chap/intro.tex" {
+		t.Fatalf("files = %+v", files)
+	}
+
+	r := e.post(t, "/file", map[string]any{"file": "chap/intro.tex"})
+	var got struct {
+		File  string `json:"file"`
+		Block struct {
+			Start, End int
+			Text       string
+		} `json:"block"`
+	}
+	json.NewDecoder(r.Body).Decode(&got)
+	if r.StatusCode != 200 || got.Block.Start != 1 || got.Block.End != 8 || got.Block.Text+"\n" != introText {
+		t.Fatalf("file: %d %+v", r.StatusCode, got)
+	}
+	if r := e.post(t, "/file", map[string]any{"file": "../outside.tex"}); r.StatusCode != 403 {
+		t.Fatalf("outside file: %d", r.StatusCode)
+	}
+	if r := e.post(t, "/save", save("chap/intro.tex", 1, got.Block.End, got.Block.Text, "whole\nnew\n")); r.StatusCode != 204 {
+		t.Fatalf("save whole file: %d %s", r.StatusCode, body(t, r))
+	}
+	if s := readFile(t, filepath.Join(e.p.Root, "chap", "intro.tex")); s != "whole\nnew\n" {
+		t.Fatalf("file after save = %q", s)
+	}
+
+	// line 3 maps to nothing, line 4 to a box: /forward falls back to 4.
+	var tried []string
+	e.mu.Lock()
+	e.out = ""
+	e.mu.Unlock()
+	b := synctex.Bridge{Run: func(ctx context.Context, argv []string, dir string) ([]byte, error) {
+		tried = append(tried, strings.SplitN(argv[3], ":", 2)[0])
+		if strings.HasPrefix(argv[3], "4:") {
+			return []byte("Page:2\nh:72\nv:110\nW:100\nH:10\n"), nil
+		}
+		return nil, nil
+	}}
+	ts := httptest.NewServer(New(e.s, b, token))
+	defer ts.Close()
+	req, _ := http.NewRequest("POST", ts.URL+"/forward", strings.NewReader(`{"file":"main.tex","line":3}`))
+	req.Header.Set(tokenHeader, token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fw struct {
+		Boxes []synctex.Box `json:"boxes"`
+	}
+	json.NewDecoder(resp.Body).Decode(&fw)
+	if resp.StatusCode != 200 || len(fw.Boxes) != 1 || fw.Boxes[0].Page != 2 {
+		t.Fatalf("forward: %d %+v (tried %v)", resp.StatusCode, fw, tried)
+	}
+}

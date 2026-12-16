@@ -42,6 +42,12 @@ const tv = window.texview = {
     return { page, x: (clientX - r.left) * sz.w / r.width, y: (clientY - r.top) * sz.h / r.height };
   },
   openEditor: null, // set by editor.js
+  buildListeners: [], // called with each build event (source view reloads)
+  // showBox scrolls the PDF to a SyncTeX box and flashes it (source -> PDF).
+  showBox(page, b) {
+    scrollToBox(page, b);
+    addHighlight(page, b, 'nav');
+  },
 };
 
 // Run async steps (PDF loads, highlight drawing) strictly in order.
@@ -211,7 +217,7 @@ function addHighlight(page, b, by, t0) {
   if (left <= 0) return null;
   const pad = 2; // points
   const hl = document.createElement('div');
-  hl.className = `hl ${by === 'claude' ? 'hl-claude' : 'hl-other'}`;
+  hl.className = `hl hl-${by === 'claude' || by === 'nav' ? by : 'other'}`;
   hl.style.left = `${((b.x - pad) / sz.w) * 100}%`;
   hl.style.top = `${((b.y - pad) / sz.h) * 100}%`;
   hl.style.width = `${((b.w + 2 * pad) / sz.w) * 100}%`;
@@ -222,7 +228,7 @@ function addHighlight(page, b, by, t0) {
   hl.getBoundingClientRect(); // commit the start state before fading
   requestAnimationFrame(() => { hl.style.opacity = '0'; });
   setTimeout(() => hl.remove(), left + 500);
-  if (isNew) live.push({ page, box: b, by, t0 });
+  if (isNew && by !== 'nav') live.push({ page, box: b, by, t0 });
   return hl;
 }
 
@@ -351,6 +357,7 @@ function renderProblems(b) {
 
 function onBuild(b) {
   lastBuild = b;
+  for (const f of tv.buildListeners) f(b);
   if (b.engine) ui.engine.value = b.engine;
   renderProblems(b);
   if (b.version > latestVersion) latestVersion = b.version;
