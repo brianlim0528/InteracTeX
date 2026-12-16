@@ -1,0 +1,354 @@
+package session
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/brianlim0528/texview/helper/compile"
+	"github.com/brianlim0528/texview/helper/edit"
+	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/texview/helper/synctex"
+)
+
+type buildCall struct {
+	engine string
+	main   string // content of main.tex when Build was called
+}
+
+type fakeBuilder struct {
+	mu     sync.Mutex
+	calls  []buildCall
+	fail   func(n int) bool          // n is 1-based call number
+	block  func(n int) chan struct{} // if non-nil result, Build waits on it
+	noTeX  bool
+	active int
+	maxAct int
+}
+
+func (f *fakeBuilder) Build(ctx context.Context, p project.Project, engine string) compile.Result {
+	main, _ := os.ReadFile(p.Main)
+	f.mu.Lock()
+	f.calls = append(f.calls, buildCall{engine, string(main)})
+	n := len(f.calls)
+	f.active++
+	if f.active > f.maxAct {
+		f.maxAct = f.active
+	}
+	f.mu.Unlock()
+	defer func() { f.mu.Lock(); f.active--; f.mu.Unlock() }()
+	if f.block != nil {
+		if ch := f.block(n); ch != nil {
+			select {
+			case <-ch:
+			case <-ctx.Done():
+			}
+		}
+	}
+	if f.noTeX {
+		return compile.Result{NoLatex: true, Engine: engine}
+	}
+	pdf := filepath.Join(p.Root, "main.pdf")
+	if f.fail != nil && f.fail(n) {
+		return compile.Result{Engine: engine, PDF: pdf, Problems: []compile.Problem{{File: "main.tex", Line: 1, Msg: "boom"}}}
+	}
+	os.WriteFile(pdf, []byte(fmt.Sprintf("%%PDF-%d", n)), 0o644)
+	return compile.Result{OK: true, Engine: engine, PDF: pdf}
+}
+
+func (f *fakeBuilder) Calls() []buildCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]buildCall(nil), f.calls...)
+}
+
+type fakeMapper struct {
+	mu    sync.Mutex
+	files []string
+}
+
+// Forward returns one box per range: Y = first line, H = number of lines.
+func (m *fakeMapper) Forward(ctx context.Context, p project.Project, pdf, rel string, r edit.LineRange) ([]synctex.Box, error) {
+	m.mu.Lock()
+	m.files = append(m.files, rel)
+	m.mu.Unlock()
+	return []synctex.Box{{Page: 1, Y: float64(r.Start), H: float64(r.End - r.Start + 1)}}, nil
+}
+
+type fixture struct {
+	p   project.Project
+	b   *fakeBuilder
+	m   *fakeMapper
+	s   *Session
+	ev  <-chan Event
+	all []Event
+}
+
+func setup(t *testing.T, b *fakeBuilder, setting string) *fixture {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "my paper")
+	os.MkdirAll(filepath.Join(root, "chap"), 0o755)
+	os.MkdirAll(filepath.Join(root, ".git"), 0o755)
+	write(t, filepath.Join(root, "main.tex"), "l1\nl2\nl3\nl4\n")
+	write(t, filepath.Join(root, "chap", "intro.tex"), "i1\ni2\ni3\n")
+	p := project.Project{Root: root, Main: filepath.Join(root, "main.tex")}
+	m := &fakeMapper{}
+	s := New(p, b, m, setting)
+	ev, cancelSub := s.Subscribe()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("Run did not return after cancel")
+		}
+		cancelSub()
+	})
+	return &fixture{p: p, b: b, m: m, s: s, ev: ev}
+}
+
+func write(t *testing.T, path, s string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// next returns the next event satisfying pred, failing after timeout.
+func (f *fixture) next(t *testing.T, timeout time.Duration, pred func(Event) bool) Event {
+	t.Helper()
+	deadline := time.After(timeout)
+	for {
+		select {
+		case e := <-f.ev:
+			f.all = append(f.all, e)
+			if pred(e) {
+				return e
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for event; got %+v", f.all)
+			return Event{}
+		}
+	}
+}
+
+// drain collects events for d.
+func (f *fixture) drain(d time.Duration) []Event {
+	var out []Event
+	deadline := time.After(d)
+	for {
+		select {
+		case e := <-f.ev:
+			f.all = append(f.all, e)
+			out = append(out, e)
+		case <-deadline:
+			return out
+		}
+	}
+}
+
+func isBuild(e Event) bool   { return e.Type == "build" }
+func isChanges(e Event) bool { return e.Type == "changes" }
+
+func TestBuildsOnStart(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	e := f.next(t, 3*time.Second, isBuild)
+	bd := e.Data.(BuildData)
+	if !bd.OK || bd.Version != 1 || bd.Engine != "pdflatex" {
+		t.Fatalf("build = %+v", bd)
+	}
+	for _, e := range f.drain(500 * time.Millisecond) {
+		if isChanges(e) {
+			t.Fatalf("first build emitted changes: %+v", e)
+		}
+	}
+	for _, e := range f.all {
+		if isChanges(e) {
+			t.Fatalf("first build emitted changes: %+v", e)
+		}
+	}
+	path, v := f.s.PDF()
+	data, v2 := f.s.PDFData()
+	if v != 1 || v2 != 1 || path != filepath.Join(f.p.Root, "main.pdf") || string(data) != "%PDF-1" {
+		t.Fatalf("PDF() = %q,%d PDFData = %q,%d", path, v, data, v2)
+	}
+}
+
+func TestBurstOfSavesOneFinalBuild(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	mainPath := filepath.Join(f.p.Root, "main.tex")
+	final := ""
+	for i := 1; i <= 5; i++ {
+		final = fmt.Sprintf("l1\nedit %d\nl3\nl4\nadded %d\n", i, i)
+		write(t, mainPath, final)
+		time.Sleep(50 * time.Millisecond)
+	}
+	f.drain(2 * time.Second)
+	calls := f.b.Calls()
+	if n := len(calls) - 1; n < 1 || n > 2 {
+		t.Fatalf("%d builds after the burst, want 1 or 2", n)
+	}
+	if calls[len(calls)-1].main != final {
+		t.Fatalf("last build saw %q, want %q", calls[len(calls)-1].main, final)
+	}
+	var last *ChangesData
+	for _, e := range f.all {
+		if isChanges(e) {
+			cd := e.Data.(ChangesData)
+			last = &cd
+		}
+	}
+	if last == nil {
+		t.Fatal("no changes event")
+	}
+	// final vs seed: line 2 modified, line 5 added -> ranges {2,2},{5,5}
+	want := []synctex.Box{{Page: 1, Y: 2, H: 1}, {Page: 1, Y: 5, H: 1}}
+	if last.File != "main.tex" || fmt.Sprint(last.Boxes) != fmt.Sprint(want) || last.By != "other" {
+		t.Fatalf("last changes = %+v, want boxes %+v", *last, want)
+	}
+}
+
+func TestChangeDuringBuildQueuesOne(t *testing.T) {
+	release := make(chan struct{})
+	b := &fakeBuilder{block: func(n int) chan struct{} {
+		if n == 2 {
+			return release
+		}
+		return nil
+	}}
+	f := setup(t, b, "")
+	f.next(t, 3*time.Second, isBuild)
+	mainPath := filepath.Join(f.p.Root, "main.tex")
+	write(t, mainPath, "a\n")
+	deadline := time.Now().Add(3 * time.Second)
+	for len(b.Calls()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(b.Calls()) != 2 {
+		t.Fatalf("second build did not start")
+	}
+	for i := 0; i < 3; i++ {
+		write(t, mainPath, fmt.Sprintf("during %d\n", i))
+		time.Sleep(200 * time.Millisecond)
+	}
+	close(release)
+	f.drain(2 * time.Second)
+	calls := b.Calls()
+	if len(calls) != 3 {
+		t.Fatalf("%d builds, want 3 (initial, blocked, exactly one queued)", len(calls))
+	}
+	if calls[2].main != "during 2\n" {
+		t.Fatalf("queued build saw %q", calls[2].main)
+	}
+	b.mu.Lock()
+	maxAct := b.maxAct
+	b.mu.Unlock()
+	if maxAct != 1 {
+		t.Fatalf("%d builds ran concurrently", maxAct)
+	}
+}
+
+func TestFailedBuildKeepsPDF(t *testing.T) {
+	b := &fakeBuilder{fail: func(n int) bool { return n == 2 }}
+	f := setup(t, b, "")
+	f.next(t, 3*time.Second, isBuild)
+	write(t, filepath.Join(f.p.Root, "main.tex"), "broken\n")
+	e := f.next(t, 3*time.Second, isBuild)
+	bd := e.Data.(BuildData)
+	if bd.OK || bd.Version != 1 || len(bd.Problems) != 1 {
+		t.Fatalf("failed build event = %+v", bd)
+	}
+	if _, v := f.s.PDF(); v != 1 {
+		t.Fatalf("version = %d, want 1", v)
+	}
+	if data, _ := f.s.PDFData(); string(data) != "%PDF-1" {
+		t.Fatalf("PDF data = %q, want the last good PDF", data)
+	}
+	// The next good build diffs against the last good snapshot.
+	write(t, filepath.Join(f.p.Root, "main.tex"), "l1\nl2\nfixed\nl4\n")
+	e = f.next(t, 3*time.Second, isChanges)
+	if cd := e.Data.(ChangesData); fmt.Sprint(cd.Boxes) != fmt.Sprint([]synctex.Box{{Page: 1, Y: 3, H: 1}}) {
+		t.Fatalf("changes = %+v", cd)
+	}
+}
+
+func TestHintTintsClaude(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	f.s.Hint(filepath.Join(f.p.Root, "main.tex")) // absolute path, as the mod sends
+	write(t, filepath.Join(f.p.Root, "main.tex"), "l1\nclaude\nl3\nl4\n")
+	e := f.next(t, 3*time.Second, isChanges)
+	if cd := e.Data.(ChangesData); cd.By != "claude" {
+		t.Fatalf("by = %q, want claude", cd.By)
+	}
+	write(t, filepath.Join(f.p.Root, "main.tex"), "l1\nclaude\nuser\nl4\n")
+	e = f.next(t, 3*time.Second, isChanges)
+	if cd := e.Data.(ChangesData); cd.By != "other" {
+		t.Fatalf("hint not consumed: by = %q", cd.By)
+	}
+}
+
+func TestIncludedFileChange(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	write(t, filepath.Join(f.p.Root, "chap", "intro.tex"), "i1\nI2\ni3\n")
+	e := f.next(t, 3*time.Second, isChanges)
+	cd := e.Data.(ChangesData)
+	if cd.File != "chap/intro.tex" || fmt.Sprint(cd.Boxes) != fmt.Sprint([]synctex.Box{{Page: 1, Y: 2, H: 1}}) {
+		t.Fatalf("changes = %+v", cd)
+	}
+}
+
+func TestIgnoresHiddenAndOutputFiles(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	write(t, filepath.Join(f.p.Root, ".git", "x.tex"), "hidden\n")
+	write(t, filepath.Join(f.p.Root, "main.aux"), "aux\n")
+	f.drain(800 * time.Millisecond)
+	if n := len(f.b.Calls()); n != 1 {
+		t.Fatalf("%d builds, want 1", n)
+	}
+}
+
+func TestEngineSelection(t *testing.T) {
+	b := &fakeBuilder{}
+	f := setup(t, b, "LuaLaTeX") // plugin setting, case-insensitive
+	if e := f.next(t, 3*time.Second, isBuild); e.Data.(BuildData).Engine != "lualatex" {
+		t.Fatalf("setting engine: %+v", e.Data)
+	}
+	write(t, filepath.Join(f.p.Root, "main.tex"), "% !TEX program = xelatex\nl1\n")
+	if e := f.next(t, 3*time.Second, isBuild); e.Data.(BuildData).Engine != "xelatex" {
+		t.Fatalf("magic engine: %+v", e.Data)
+	}
+	f.s.SetEngine("PDFLaTeX")
+	if e := f.next(t, 3*time.Second, isBuild); e.Data.(BuildData).Engine != "pdflatex" {
+		t.Fatalf("toolbar engine: %+v", e.Data)
+	}
+}
+
+func TestNoLatexStatus(t *testing.T) {
+	f := setup(t, &fakeBuilder{noTeX: true}, "")
+	f.next(t, 3*time.Second, func(e Event) bool {
+		return e.Type == "status" && e.Data.(StatusData).State == "nolatex"
+	})
+}
+
+func TestSubscribeReplaysState(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	f.drain(300 * time.Millisecond)
+	ch, cancel := f.s.Subscribe()
+	defer cancel()
+	e1, e2 := <-ch, <-ch
+	if e1.Type != "status" || e1.Data.(StatusData).State != "idle" || e2.Type != "build" || !e2.Data.(BuildData).OK {
+		t.Fatalf("replay = %+v, %+v", e1, e2)
+	}
+}

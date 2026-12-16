@@ -1,0 +1,407 @@
+// Package session watches a project's sources, rebuilds on change (debounced,
+// one build at a time) and reports builds and changed PDF regions as events.
+package session
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/brianlim0528/texview/helper/compile"
+	"github.com/brianlim0528/texview/helper/edit"
+	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/texview/helper/synctex"
+)
+
+const (
+	pollInterval = 150 * time.Millisecond
+	debounce     = 300 * time.Millisecond
+	hintWindow   = 10 * time.Second
+	subBuffer    = 256
+)
+
+// Event is sent to subscribers. Type is "status", "build" or "changes";
+// Data is StatusData, BuildData or ChangesData respectively.
+type Event struct {
+	Type string
+	Data any
+}
+
+// StatusData: State is "compiling", "idle" or "nolatex".
+type StatusData struct {
+	State string `json:"state"`
+}
+
+// BuildData reports a finished build. Version is the version of the PDF now
+// served (unchanged after a failed build).
+type BuildData struct {
+	OK       bool              `json:"ok"`
+	Version  int               `json:"version"`
+	Engine   string            `json:"engine"`
+	Problems []compile.Problem `json:"problems"`
+}
+
+// ChangesData lists PDF regions changed in one source file by the last
+// successful build. By is "claude" (hinted by the mod) or "other".
+type ChangesData struct {
+	File  string        `json:"file"`
+	Boxes []synctex.Box `json:"boxes"`
+	By    string        `json:"by"`
+}
+
+// Builder compiles a project (compile.Runner).
+type Builder interface {
+	Build(ctx context.Context, p project.Project, engine string) compile.Result
+}
+
+// Mapper maps source lines to PDF boxes (synctex.Bridge).
+type Mapper interface {
+	Forward(ctx context.Context, p project.Project, pdf, relFile string, lines edit.LineRange) ([]synctex.Box, error)
+}
+
+type fileStat struct {
+	mod  time.Time
+	size int64
+}
+
+// Session is one watched project. Create with New, then call Run.
+type Session struct {
+	p       project.Project
+	builder Builder
+	mapper  Mapper
+	setting string
+	kick    chan struct{}
+
+	mu        sync.Mutex
+	override  string
+	hints     map[string]time.Time
+	subs      map[chan Event]struct{}
+	state     string
+	lastBuild *BuildData
+	pdfPath   string
+	pdfData   []byte
+	version   int
+	snap      map[string][]string // last successfully built text of each .tex
+}
+
+// New creates a session. settingEngine is the plugin setting (any case).
+func New(p project.Project, builder Builder, mapper Mapper, settingEngine string) *Session {
+	return &Session{
+		p:       p,
+		builder: builder,
+		mapper:  mapper,
+		setting: strings.ToLower(strings.TrimSpace(settingEngine)),
+		kick:    make(chan struct{}, 1),
+		hints:   map[string]time.Time{},
+		subs:    map[chan Event]struct{}{},
+		state:   "idle",
+	}
+}
+
+// Project returns the session's project.
+func (s *Session) Project() project.Project { return s.p }
+
+// PDF returns the path of the last good PDF (for SyncTeX) and its version
+// (0 before the first good build).
+func (s *Session) PDF() (string, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pdfPath, s.version
+}
+
+// PDFData returns the bytes of the last good PDF, kept in memory so a later
+// failed build that deletes or truncates the file cannot affect the viewer.
+func (s *Session) PDFData() ([]byte, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pdfData, s.version
+}
+
+// SetEngine sets the toolbar engine choice (any case) and triggers a build.
+// Callers validate the name; an invalid one falls through to the next
+// precedence level.
+func (s *Session) SetEngine(name string) {
+	s.mu.Lock()
+	s.override = strings.ToLower(strings.TrimSpace(name))
+	s.mu.Unlock()
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Hint marks file (absolute or project-relative) as just edited by Claude:
+// the next changes for it within 10 s are reported with By "claude".
+func (s *Session) Hint(file string) {
+	rel, err := s.p.Rel(file)
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.hints[rel] = time.Now()
+	s.mu.Unlock()
+}
+
+// Subscribe returns a channel of events, primed with the current status and
+// the last build (if any), and a function to unsubscribe. A subscriber that
+// falls more than 256 events behind loses events.
+func (s *Session) Subscribe() (<-chan Event, func()) {
+	ch := make(chan Event, subBuffer)
+	s.mu.Lock()
+	ch <- Event{"status", StatusData{s.state}}
+	if s.lastBuild != nil {
+		ch <- Event{"build", *s.lastBuild}
+	}
+	s.subs[ch] = struct{}{}
+	s.mu.Unlock()
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			s.mu.Lock()
+			delete(s.subs, ch)
+			s.mu.Unlock()
+		})
+	}
+}
+
+func (s *Session) emitLocked(e Event) {
+	for ch := range s.subs {
+		select {
+		case ch <- e:
+		default:
+		}
+	}
+}
+
+func (s *Session) emit(e Event) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.emitLocked(e)
+}
+
+func (s *Session) setState(state string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.state = state
+	s.emitLocked(Event{"status", StatusData{state}})
+}
+
+// Run watches and builds until ctx is cancelled. It builds once at start.
+// Changes are polled every 150 ms and debounced 300 ms; only one build runs
+// at a time and changes during a build queue exactly one more.
+func (s *Session) Run(ctx context.Context) {
+	stats := s.scan()
+	s.mu.Lock()
+	s.snap = s.readSources(stats)
+	s.mu.Unlock()
+
+	dirty := true
+	var lastChange time.Time // zero: build immediately
+	building := false
+	done := make(chan struct{}, 1)
+	tick := time.NewTicker(pollInterval)
+	defer tick.Stop()
+
+	for {
+		if dirty && !building && time.Since(lastChange) >= debounce {
+			dirty, building = false, true
+			go func() {
+				s.build(ctx)
+				done <- struct{}{}
+			}()
+		}
+		select {
+		case <-ctx.Done():
+			if building {
+				<-done
+			}
+			return
+		case <-done:
+			building = false
+		case <-s.kick:
+			dirty, lastChange = true, time.Time{}
+		case <-tick.C:
+			if cur := s.scan(); !sameStats(cur, stats) {
+				stats, dirty, lastChange = cur, true, time.Now()
+			}
+		}
+	}
+}
+
+func watched(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".tex", ".bib", ".sty", ".cls":
+		return true
+	}
+	return false
+}
+
+// scan returns mtime and size of every watched file under Root, keyed by
+// project-relative path, skipping hidden directories.
+func (s *Session) scan() map[string]fileStat {
+	out := map[string]fileStat{}
+	root := s.p.Root
+	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if path != root && strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !watched(d.Name()) {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		if rel, err := s.p.Rel(path); err == nil {
+			out[rel] = fileStat{info.ModTime(), info.Size()}
+		}
+		return nil
+	})
+	return out
+}
+
+func sameStats(a, b map[string]fileStat) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		w, ok := b[k]
+		if !ok || !v.mod.Equal(w.mod) || v.size != w.size {
+			return false
+		}
+	}
+	return true
+}
+
+// readSources reads the lines of every .tex file in stats.
+func (s *Session) readSources(stats map[string]fileStat) map[string][]string {
+	out := map[string][]string{}
+	for rel := range stats {
+		if !strings.EqualFold(filepath.Ext(rel), ".tex") {
+			continue
+		}
+		abs, err := s.p.Abs(rel)
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile(abs)
+		if err != nil {
+			continue
+		}
+		out[rel], _ = edit.SplitLines(b)
+	}
+	return out
+}
+
+func (s *Session) build(ctx context.Context) {
+	start := time.Now()
+	cur := s.readSources(s.scan())
+	mainSrc, _ := os.ReadFile(s.p.Main)
+
+	s.mu.Lock()
+	engine := project.ChooseEngine(s.override, project.EngineFromMagic(mainSrc), s.setting)
+	s.mu.Unlock()
+
+	s.setState("compiling")
+	res := s.builder.Build(ctx, s.p, engine)
+	if ctx.Err() != nil {
+		return
+	}
+	if res.NoLatex {
+		s.finish(BuildData{Engine: engine, Problems: res.Problems}, "nolatex")
+		return
+	}
+	var data []byte
+	if res.OK {
+		var err error
+		if data, err = os.ReadFile(res.PDF); err != nil {
+			res.OK = false
+			res.Problems = append(res.Problems, compile.Problem{Msg: "cannot read PDF: " + err.Error()})
+		}
+	}
+	if !res.OK {
+		s.mu.Lock()
+		v := s.version
+		s.mu.Unlock()
+		s.finish(BuildData{Version: v, Engine: engine, Problems: res.Problems}, "idle")
+		return
+	}
+
+	s.mu.Lock()
+	s.version++
+	s.pdfPath, s.pdfData = res.PDF, data
+	old := s.snap
+	s.snap = cur
+	v := s.version
+	s.mu.Unlock()
+
+	changes := s.diff(ctx, old, cur, res.PDF, start)
+	s.finish(BuildData{OK: true, Version: v, Engine: engine, Problems: res.Problems}, "", changes...)
+	s.setState("idle")
+}
+
+// finish records and emits the build event, then any changes, then the
+// state (if not "").
+func (s *Session) finish(bd BuildData, state string, changes ...ChangesData) {
+	if bd.Problems == nil {
+		bd.Problems = []compile.Problem{}
+	}
+	s.mu.Lock()
+	s.lastBuild = &bd
+	s.emitLocked(Event{"build", bd})
+	for _, c := range changes {
+		s.emitLocked(Event{"changes", c})
+	}
+	s.mu.Unlock()
+	if state != "" {
+		s.setState(state)
+	}
+}
+
+// diff maps the changed lines of every .tex file to PDF boxes.
+func (s *Session) diff(ctx context.Context, old, cur map[string][]string, pdf string, start time.Time) []ChangesData {
+	files := make([]string, 0, len(cur))
+	for rel := range cur {
+		files = append(files, rel)
+	}
+	sort.Strings(files)
+	var out []ChangesData
+	for _, rel := range files {
+		prev, had := old[rel]
+		if had && slices.Equal(prev, cur[rel]) {
+			continue
+		}
+		var boxes []synctex.Box
+		for _, r := range edit.ChangedRanges(prev, cur[rel]) {
+			bs, err := s.mapper.Forward(ctx, s.p, pdf, rel, r)
+			if err == nil {
+				boxes = append(boxes, bs...)
+			}
+		}
+		by := "other"
+		s.mu.Lock()
+		if h, ok := s.hints[rel]; ok {
+			if d := start.Sub(h); d <= hintWindow && d >= -hintWindow {
+				by = "claude"
+			}
+			delete(s.hints, rel)
+		}
+		s.mu.Unlock()
+		if len(boxes) > 0 {
+			out = append(out, ChangesData{File: rel, Boxes: boxes, By: by})
+		}
+	}
+	return out
+}
