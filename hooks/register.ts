@@ -68,23 +68,49 @@ function unquote(s: string): string {
   return /^(["']).*\1$/.test(t) ? t.slice(1, -1) : t
 }
 
+// The binaries CI ships, by GOOS-GOARCH.
+const SHIPPED = ['windows-amd64', 'darwin-arm64', 'darwin-amd64', 'linux-amd64']
+// Set by pickBinary when this machine has no shipped binary.
+let unsupported = ''
+
+// machineArch returns the CPU as Go names it (amd64, arm64, ...), or '' if
+// it cannot be told.
+async function machineArch($: $): Promise<string> {
+  let m = ''
+  try {
+    m = (await $.session.machine()).machine
+  } catch {
+    try {
+      m = (await $.process.run(['uname', '-m'])).stdout
+    } catch {
+      // unknown
+    }
+  }
+  m = m.trim().toLowerCase()
+  if (m === 'x86_64' || m === 'amd64' || m === 'x64') return 'amd64'
+  if (m === 'arm64' || m === 'aarch64') return 'arm64'
+  return m
+}
+
 async function pickBinary($: $): Promise<string> {
   const info = await $.session.info()
   const platform = info.platform ?? 'unknown'
   isWindows = platform === 'windows'
-  let name = 'texview-linux-amd64'
-  if (platform === 'windows') name = 'texview-windows-amd64.exe'
-  else if (platform === 'macos') {
-    let arch = 'amd64'
-    try {
-      const { stdout } = await $.process.run(['uname', '-m'])
-      if (stdout.trim() === 'arm64') arch = 'arm64'
-    } catch {
-      // keep amd64 (runs under Rosetta)
-    }
-    name = `texview-darwin-${arch}`
+  const arch = await machineArch($)
+  let goos = 'linux'
+  // Windows on ARM runs the x64 build under emulation; a CPU that cannot be
+  // detected keeps the x64 build (the common case) rather than refusing.
+  let goarch = arch || 'amd64'
+  if (platform === 'windows') {
+    goos = 'windows'
+    goarch = 'amd64'
+  } else if (platform === 'macos') {
+    goos = 'darwin'
+    if (goarch !== 'arm64') goarch = 'amd64' // runs under Rosetta
   }
-  return joinPath(joinPath($.plugin.root, 'bin'), name)
+  const target = `${goos}-${goarch}`
+  unsupported = SHIPPED.includes(target) ? '' : `texview has no binary for ${goos}/${goarch} yet.`
+  return joinPath(joinPath($.plugin.root, 'bin'), `texview-${target}${goos === 'windows' ? '.exe' : ''}`)
 }
 
 // readFirstLine reads the child's output until stdout holds a full line.
@@ -121,6 +147,7 @@ async function drain($: $, h: Helper): Promise<void> {
 
 async function start($: $, main: string, engine: string): Promise<Helper> {
   if (!binary) binary = await pickBinary($)
+  if (unsupported) throw new Error(unsupported)
   if (!(await $.fs.exists(binary))) {
     throw new Error(`the helper binary is missing: ${binary}`)
   }
@@ -129,7 +156,11 @@ async function start($: $, main: string, engine: string): Promise<Helper> {
     cwd: dirname(main),
   })
   const timeout = $.clock.sleep(START_TIMEOUT_MS).then(() => ({ line: undefined, err: 'timed out waiting for the helper to start' }))
-  const first = await Promise.race([readFirstLine($, child), timeout])
+  // The loser of the race must not reject unhandled (the read fails once
+  // the timed-out child is closed).
+  const reading = readFirstLine($, child)
+  reading.catch(() => {})
+  const first = await Promise.race([reading, timeout])
   if (!first.line) {
     await $.process.close({ token: child }).catch(() => {})
     throw new Error(first.err.trim() || 'the helper did not start')
@@ -266,6 +297,7 @@ export const register: Register = (on, options) => {
       await Promise.all(all.map((h) => stop($, h)))
       return { text: `texview: stopped ${all.length === 1 ? 'the viewer' : `${all.length} viewers`}.` }
     }
+    if (unsupported) return { text: unsupported }
     if (!/\.tex$/i.test(arg)) return { text: `texview: expected a .tex file. ${USAGE}` }
     const main = isAbs(arg) ? arg : joinPath(await $.session.cwd(), arg)
     if (!(await $.fs.exists(main))) return { text: `texview: File not found: ${main}` }

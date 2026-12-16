@@ -18,10 +18,6 @@ beside the chat.
 - **Errors stay visible.** A failed build shows a red bar with the problems
   (click one to edit that line) and keeps the last good PDF on screen.
 
-![texview showing a PDF with the click-to-edit popup](docs/screenshot.png)
-
-_(Screenshot placeholder: `docs/screenshot.png` is not in the repository yet.)_
-
 ## Requirements
 
 - Claude Code Desktop (the viewer opens in its Browser pane).
@@ -96,6 +92,14 @@ go test ./...
 go test -tags latex ./...   # needs a LaTeX installation
 go build -o ../bin/texview-windows-amd64.exe .
 ```
+
+## Releasing
+
+1. Bump `version` in `.claude-plugin/plugin.json` whenever the binaries
+   change (any change under `helper/`), so installed copies update.
+2. Merge to `main` and wait for CI's bot commit
+   (`build: binaries for <sha> [skip ci]`) to land on `main`.
+3. Only then tag, on that bot commit, so the tag includes the new binaries.
 
 ## Third-party licenses
 

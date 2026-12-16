@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"unicode"
 )
 
 // ErrOutside is returned when a path escapes the project Root.
@@ -29,11 +30,16 @@ var (
 	engineRe = regexp.MustCompile(`(?i)^\s*%\s*!\s*tex\s+(?:ts-)?program\s*=\s*(\S+)\s*$`)
 )
 
-// firstLines returns up to the first 20 lines of src, without line endings.
+// firstLines returns up to the first 20 lines of src, without a leading
+// UTF-8 BOM, line endings or trailing whitespace.
 func firstLines(src []byte) []string {
-	lines := strings.Split(string(bytes.ReplaceAll(src, []byte("\r\n"), []byte("\n"))), "\n")
+	src = bytes.TrimPrefix(src, []byte("\xef\xbb\xbf"))
+	lines := strings.Split(string(src), "\n")
 	if len(lines) > magicLines {
 		lines = lines[:magicLines]
+	}
+	for i, l := range lines {
+		lines[i] = strings.TrimRightFunc(l, unicode.IsSpace)
 	}
 	return lines
 }

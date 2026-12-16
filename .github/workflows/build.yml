@@ -38,7 +38,8 @@ jobs:
           before="${{ github.event.before }}"
           if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
             echo "helper=true" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$before" "$GITHUB_SHA" | grep -qE '^(helper/|\.github/workflows/build\.yml$)'; then
+          elif changed="$(git diff --name-only "$before" "$GITHUB_SHA")" &&
+            printf '%s\n' "$changed" | grep -E '^(helper/|\.github/workflows/build\.yml$)' >/dev/null; then
             echo "helper=true" >> "$GITHUB_OUTPUT"
           else
             echo "helper=false" >> "$GITHUB_OUTPUT"
@@ -76,10 +77,17 @@ jobs:
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # One binaries commit at a time: a running commit job is never cancelled
+    # (a newer queued one may replace an older queued one).
+    concurrency:
+      group: build-main
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: bin
@@ -91,5 +99,12 @@ jobs:
           chmod +x bin/texview-*
           git add bin
           git update-index --chmod=+x bin/texview-*
-          git diff --cached --quiet || git commit -m "build: binaries for ${GITHUB_SHA::7} [skip ci]"
-          git push
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "build: binaries for ${GITHUB_SHA::7} [skip ci]"
+          # main may have moved since this run started: rebase and retry once.
+          for attempt in 1 2; do
+            if git pull --rebase origin main && git push origin HEAD:main; then exit 0; fi
+            git rebase --abort 2>/dev/null || true
+            sleep 10
+          done
+          exit 1

@@ -172,11 +172,14 @@ func (sv *server) open(w http.ResponseWriter, r *http.Request) {
 }
 
 func (sv *server) pdf(w http.ResponseWriter, r *http.Request) {
-	data, _ := sv.s.PDFData()
+	// ?v is only a cache-buster: the latest good PDF is always served, and
+	// X-Texview-Version says which version these bytes are.
+	data, v := sv.s.PDFData()
 	if data == nil {
 		jsonError(w, http.StatusNotFound, "no PDF yet")
 		return
 	}
+	w.Header().Set("X-Texview-Version", fmt.Sprint(v))
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(data)

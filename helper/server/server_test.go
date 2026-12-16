@@ -169,6 +169,19 @@ func TestHeaderTokenWorks(t *testing.T) {
 	}
 }
 
+// TestPDFVersionHeader: /pdf says which version its bytes are, whatever ?v
+// asked for, so the viewer can match change boxes to the PDF it shows.
+func TestPDFVersionHeader(t *testing.T) {
+	e := setup(t)
+	_, v := e.s.PDFData()
+	for _, path := range []string{"/pdf", "/pdf?v=99"} {
+		r := e.do(t, "GET", path, "", auth)
+		if got := r.Header.Get("X-Texview-Version"); got != fmt.Sprint(v) {
+			t.Fatalf("%s: X-Texview-Version = %q, want %d", path, got, v)
+		}
+	}
+}
+
 func TestCrossOriginPost403(t *testing.T) {
 	e := setup(t)
 	r := e.do(t, "POST", "/engine", `{"engine":"xelatex"}`,

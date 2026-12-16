@@ -21,11 +21,26 @@ import (
 )
 
 const (
-	pollInterval = 150 * time.Millisecond
+	pollInterval = 150 * time.Millisecond // minimum; see pollEvery
 	debounce     = 300 * time.Millisecond
 	hintWindow   = 10 * time.Second
 	subBuffer    = 256
+
+	// maxSamplesPerBuild caps SyncTeX invocations (synctex.Samples) when
+	// mapping one build's changes; forwardWorkers run them in parallel.
+	maxSamplesPerBuild = 40
+	forwardWorkers     = 4
 )
+
+// maxScanFiles caps the entries one poll walks, so a main file in a huge
+// folder (Documents, Desktop) cannot make polling expensive. A var for tests.
+var maxScanFiles = 5000
+
+// pollEvery returns the poll interval after a scan that took d: at least
+// 150 ms, and never more than a tenth of the time spent scanning.
+func pollEvery(d time.Duration) time.Duration {
+	return max(pollInterval, 10*d)
+}
 
 // Event is sent to subscribers. Type is "status", "build" or "changes";
 // Data is StatusData, BuildData or ChangesData respectively.
@@ -34,9 +49,11 @@ type Event struct {
 	Data any
 }
 
-// StatusData: State is "compiling", "idle" or "nolatex".
+// StatusData: State is "compiling", "idle" or "nolatex". Warning, if set,
+// is a standing notice for the user (for example a truncated file scan).
 type StatusData struct {
-	State string `json:"state"`
+	State   string `json:"state"`
+	Warning string `json:"warning,omitempty"`
 }
 
 // BuildData reports a finished build. Version is the version of the PDF now
@@ -87,6 +104,7 @@ type Session struct {
 	hints     map[string]time.Time
 	subs      map[chan Event]struct{}
 	state     string
+	warning   string
 	lastBuild *BuildData
 	pdfPath   string
 	pdfData   []byte
@@ -158,7 +176,7 @@ func (s *Session) Hint(file string) {
 func (s *Session) Subscribe() (<-chan Event, func()) {
 	ch := make(chan Event, subBuffer)
 	s.mu.Lock()
-	ch <- Event{"status", StatusData{s.state}}
+	ch <- Event{"status", StatusData{s.state, s.warning}}
 	if s.lastBuild != nil {
 		ch <- Event{"build", *s.lastBuild}
 	}
@@ -193,18 +211,19 @@ func (s *Session) setState(state string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.state = state
-	s.emitLocked(Event{"status", StatusData{state}})
+	s.emitLocked(Event{"status", StatusData{state, s.warning}})
 }
 
 // Run watches and builds until ctx is cancelled. It builds once at start.
-// Changes are polled every 150 ms and debounced 300 ms; only one build runs
-// at a time and changes during a build queue exactly one more.
+// Changes are polled every 150 ms (longer for slow scans, see pollEvery) and
+// debounced 300 ms; only one build runs at a time and changes during a
+// build queue exactly one more.
 func (s *Session) Run(ctx context.Context) {
 	if dir, err := os.MkdirTemp("", "texview-*"); err == nil {
 		s.keptDir = dir
 		defer os.RemoveAll(dir)
 	}
-	stats := s.scan()
+	stats, interval := s.poll()
 	s.mu.Lock()
 	s.snap = s.readSources(stats)
 	s.mu.Unlock()
@@ -213,7 +232,7 @@ func (s *Session) Run(ctx context.Context) {
 	var lastChange time.Time // zero: build immediately
 	building := false
 	done := make(chan struct{}, 1)
-	tick := time.NewTicker(pollInterval)
+	tick := time.NewTimer(interval)
 	defer tick.Stop()
 
 	for {
@@ -235,11 +254,33 @@ func (s *Session) Run(ctx context.Context) {
 		case <-s.kick:
 			dirty, lastChange = true, time.Time{}
 		case <-tick.C:
-			if cur := s.scan(); !sameStats(cur, stats) {
+			cur, next := s.poll()
+			if !sameStats(cur, stats) {
 				stats, dirty, lastChange = cur, true, time.Now()
 			}
+			tick.Reset(next)
 		}
 	}
+}
+
+// poll scans, sets or clears the truncated-scan warning, and returns the
+// stats and the interval to wait before the next poll.
+func (s *Session) poll() (map[string]fileStat, time.Duration) {
+	t0 := time.Now()
+	stats, truncated := s.scan()
+	next := pollEvery(time.Since(t0))
+	warning := ""
+	if truncated {
+		warning = fmt.Sprintf("This folder holds more than %d files, so texview watches only the first %d. "+
+			"Move the document into its own folder.", maxScanFiles, maxScanFiles)
+	}
+	s.mu.Lock()
+	if warning != s.warning {
+		s.warning = warning
+		s.emitLocked(Event{"status", StatusData{s.state, warning}})
+	}
+	s.mu.Unlock()
+	return stats, next
 }
 
 func watched(name string) bool {
@@ -251,16 +292,24 @@ func watched(name string) bool {
 }
 
 // scan returns mtime and size of every watched file under Root, keyed by
-// project-relative path, skipping hidden directories.
-func (s *Session) scan() map[string]fileStat {
-	out := map[string]fileStat{}
+// project-relative path, skipping dot directories and node_modules. It stops
+// after maxScanFiles entries and then reports truncated.
+func (s *Session) scan() (out map[string]fileStat, truncated bool) {
+	out = map[string]fileStat{}
 	root := s.p.Root
+	seen := 0
 	filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
+		if path != root {
+			if seen++; seen > maxScanFiles {
+				truncated = true
+				return fs.SkipAll
+			}
+		}
 		if d.IsDir() {
-			if path != root && strings.HasPrefix(d.Name(), ".") {
+			if path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -277,7 +326,7 @@ func (s *Session) scan() map[string]fileStat {
 		}
 		return nil
 	})
-	return out
+	return out, truncated
 }
 
 func sameStats(a, b map[string]fileStat) bool {
@@ -315,7 +364,8 @@ func (s *Session) readSources(stats map[string]fileStat) map[string][]string {
 
 func (s *Session) build(ctx context.Context) {
 	start := time.Now()
-	cur := s.readSources(s.scan())
+	stats, _ := s.scan()
+	cur := s.readSources(stats)
 	mainSrc, _ := os.ReadFile(s.p.Main)
 
 	s.mu.Lock()
@@ -360,64 +410,116 @@ func (s *Session) build(ctx context.Context) {
 	v := s.version
 	s.mu.Unlock()
 
+	// The viewer reloads on the build event; SyncTeX is slow (a process per
+	// sample), so the highlights follow once mapped, tagged with version v.
+	s.finish(BuildData{OK: true, Version: v, Engine: engine, Problems: res.Problems}, "idle")
 	changes := s.diff(ctx, old, cur, pdfPath, start)
-	s.finish(BuildData{OK: true, Version: v, Engine: engine, Problems: res.Problems}, "", changes...)
-	s.setState("idle")
+	if ctx.Err() != nil {
+		return
+	}
+	s.mu.Lock()
+	for _, c := range changes {
+		c.Version = v
+		s.emitLocked(Event{"changes", c})
+	}
+	s.mu.Unlock()
 }
 
-// finish records and emits the build event, then any changes, then the
-// state (if not "").
-func (s *Session) finish(bd BuildData, state string, changes ...ChangesData) {
+// finish records and emits the build event, then the state.
+func (s *Session) finish(bd BuildData, state string) {
 	if bd.Problems == nil {
 		bd.Problems = []compile.Problem{}
 	}
 	s.mu.Lock()
 	s.lastBuild = &bd
 	s.emitLocked(Event{"build", bd})
-	for _, c := range changes {
-		c.Version = bd.Version
-		s.emitLocked(Event{"changes", c})
-	}
 	s.mu.Unlock()
-	if state != "" {
-		s.setState(state)
-	}
+	s.setState(state)
 }
 
-// diff maps the changed lines of every .tex file to PDF boxes.
+type forwardJob struct {
+	rel   string
+	r     edit.LineRange
+	boxes []synctex.Box
+}
+
+// diff maps the changed lines of every .tex file to PDF boxes. It spends at
+// most maxSamplesPerBuild SyncTeX samples (ranges past the budget get no
+// box) and runs forwardWorkers mappings at a time.
 func (s *Session) diff(ctx context.Context, old, cur map[string][]string, pdf string, start time.Time) []ChangesData {
 	files := make([]string, 0, len(cur))
 	for rel := range cur {
 		files = append(files, rel)
 	}
 	sort.Strings(files)
-	var out []ChangesData
+
+	type fileChanges struct {
+		rel, by string
+		jobs    []int // indexes into jobs
+	}
+	var changed []fileChanges
+	var jobs []forwardJob
+	budget := maxSamplesPerBuild
 	for _, rel := range files {
 		prev, had := old[rel]
 		if had && slices.Equal(prev, cur[rel]) {
 			continue
 		}
-		var boxes []synctex.Box
+		fc := fileChanges{rel: rel, by: s.claimHint(rel, start)}
 		for _, r := range edit.ChangedRanges(prev, cur[rel]) {
-			bs, err := s.mapper.Forward(ctx, s.p, pdf, rel, r)
-			if err == nil {
-				boxes = append(boxes, bs...)
+			if n := synctex.Samples(r); n <= budget {
+				budget -= n
+				fc.jobs = append(fc.jobs, len(jobs))
+				jobs = append(jobs, forwardJob{rel: rel, r: r})
 			}
 		}
-		by := "other"
-		s.mu.Lock()
-		if h, ok := s.hints[rel]; ok {
-			if d := start.Sub(h); d <= hintWindow && d >= -hintWindow {
-				by = "claude"
-			}
-			delete(s.hints, rel)
+		changed = append(changed, fc)
+	}
+
+	sem := make(chan struct{}, forwardWorkers)
+	var wg sync.WaitGroup
+	for i := range jobs {
+		if ctx.Err() != nil {
+			break
 		}
-		s.mu.Unlock()
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(j *forwardJob) {
+			defer func() { <-sem; wg.Done() }()
+			if bs, err := s.mapper.Forward(ctx, s.p, pdf, j.rel, j.r); err == nil {
+				j.boxes = bs
+			}
+		}(&jobs[i])
+	}
+	wg.Wait()
+
+	var out []ChangesData
+	for _, fc := range changed {
+		var boxes []synctex.Box
+		for _, i := range fc.jobs {
+			boxes = append(boxes, jobs[i].boxes...)
+		}
 		if len(boxes) > 0 {
-			out = append(out, ChangesData{File: rel, Boxes: boxes, By: by})
+			out = append(out, ChangesData{File: fc.rel, Boxes: boxes, By: fc.by})
 		}
 	}
 	return out
+}
+
+// claimHint returns "claude" if rel was hinted within hintWindow of start,
+// else "other", and consumes the hint.
+func (s *Session) claimHint(rel string, start time.Time) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h, ok := s.hints[rel]
+	if !ok {
+		return "other"
+	}
+	delete(s.hints, rel)
+	if d := start.Sub(h); d <= hintWindow && d >= -hintWindow {
+		return "claude"
+	}
+	return "other"
 }
 
 // keep copies a good build's PDF and its synctex file into keptDir/v<N> and

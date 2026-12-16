@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -69,15 +70,30 @@ func (f *fakeBuilder) Calls() []buildCall {
 }
 
 type fakeMapper struct {
-	mu    sync.Mutex
-	files []string
+	mu     sync.Mutex
+	files  []string
+	block  chan struct{} // if non-nil, Forward waits on it
+	active int
+	maxAct int
 }
 
 // Forward returns one box per range: Y = first line, H = number of lines.
 func (m *fakeMapper) Forward(ctx context.Context, p project.Project, pdf, rel string, r edit.LineRange) ([]synctex.Box, error) {
 	m.mu.Lock()
 	m.files = append(m.files, rel)
+	m.active++
+	m.maxAct = max(m.maxAct, m.active)
 	m.mu.Unlock()
+	defer func() { m.mu.Lock(); m.active--; m.mu.Unlock() }()
+	if m.block != nil {
+		select {
+		case <-m.block:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	} else {
+		time.Sleep(time.Millisecond) // let workers overlap
+	}
 	return []synctex.Box{{Page: 1, Y: float64(r.Start), H: float64(r.End - r.Start + 1)}}, nil
 }
 
@@ -389,4 +405,125 @@ func TestSynctexSnapshot(t *testing.T) {
 		t.Fatalf("PDF path changed after failed build: %q -> %q", path, p2)
 	}
 	check("sync-1")
+}
+
+// TestBuildBeforeChanges: the build event and the idle state go out before
+// SyncTeX runs, so a slow mapping never delays the PDF refresh; the changes
+// follow, tagged with the build's version.
+func TestBuildBeforeChanges(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	f.drain(300 * time.Millisecond)
+	f.m.mu.Lock()
+	f.m.block = make(chan struct{})
+	f.m.mu.Unlock()
+	write(t, filepath.Join(f.p.Root, "main.tex"), "l1\nchanged\nl3\nl4\n")
+	bd := f.next(t, 3*time.Second, isBuild).Data.(BuildData)
+	f.next(t, 3*time.Second, func(e Event) bool {
+		return e.Type == "status" && e.Data.(StatusData).State == "idle"
+	})
+	for _, e := range f.all {
+		if isChanges(e) {
+			t.Fatalf("changes before the mapper finished: %+v", e)
+		}
+	}
+	close(f.m.block)
+	cd := f.next(t, 3*time.Second, isChanges).Data.(ChangesData)
+	if cd.Version != bd.Version {
+		t.Fatalf("changes version %d, build version %d", cd.Version, bd.Version)
+	}
+}
+
+// TestForwardBudget: a build with many changed ranges makes at most 40
+// SyncTeX samples in all, at most 4 at a time.
+func TestForwardBudget(t *testing.T) {
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	mainPath := filepath.Join(f.p.Root, "main.tex")
+	var a, b strings.Builder
+	for i := 0; i < 200; i++ {
+		fmt.Fprintf(&a, "x%d\n", i)
+		if i%2 == 0 {
+			fmt.Fprintf(&b, "y%d\n", i) // every other line changes: 100 ranges
+		} else {
+			fmt.Fprintf(&b, "x%d\n", i)
+		}
+	}
+	write(t, mainPath, a.String())
+	f.next(t, 3*time.Second, isChanges)
+	f.drain(300 * time.Millisecond)
+	f.m.mu.Lock()
+	before := len(f.m.files)
+	f.m.mu.Unlock()
+	write(t, mainPath, b.String())
+	cd := f.next(t, 5*time.Second, isChanges).Data.(ChangesData)
+	f.m.mu.Lock()
+	calls, maxAct := len(f.m.files)-before, f.m.maxAct
+	f.m.mu.Unlock()
+	if calls != maxSamplesPerBuild || maxSamplesPerBuild > 40 {
+		t.Fatalf("%d Forward calls for 100 one-line ranges, want %d (<= 40)", calls, maxSamplesPerBuild)
+	}
+	if maxAct > forwardWorkers || forwardWorkers > 4 {
+		t.Fatalf("%d Forward calls ran at once, want <= %d", maxAct, forwardWorkers)
+	}
+	if len(cd.Boxes) != calls || cd.Boxes[0].Y != 1 || cd.Boxes[1].Y != 3 {
+		t.Fatalf("boxes = %+v", cd.Boxes)
+	}
+}
+
+// TestScanSkipsAndCaps: dependency and dot directories are not walked, and
+// a huge tree stops at the file cap with a warning in the status.
+func TestScanSkipsAndCaps(t *testing.T) {
+	old := maxScanFiles
+	maxScanFiles = 30
+	t.Cleanup(func() { maxScanFiles = old })
+
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	for _, d := range []string{"node_modules", ".venv"} {
+		write2(t, filepath.Join(f.p.Root, d, "pkg", "x.tex"), "dep\n")
+	}
+	stats, truncated := f.s.scan()
+	if truncated {
+		t.Fatal("small tree reported as truncated")
+	}
+	for rel := range stats {
+		if strings.HasPrefix(rel, "node_modules/") || strings.HasPrefix(rel, ".") {
+			t.Fatalf("scan walked %s", rel)
+		}
+	}
+	for i := 0; i < 40; i++ {
+		write2(t, filepath.Join(f.p.Root, "zz", fmt.Sprintf("f%02d.txt", i)), "")
+	}
+	if _, truncated := f.s.scan(); !truncated {
+		t.Fatal("scan of more than maxScanFiles entries not truncated")
+	}
+	e := f.next(t, 3*time.Second, func(e Event) bool {
+		return e.Type == "status" && e.Data.(StatusData).Warning != ""
+	})
+	if w := e.Data.(StatusData).Warning; !strings.Contains(w, "30") {
+		t.Fatalf("warning = %q", w)
+	}
+}
+
+func TestPollInterval(t *testing.T) {
+	cases := []struct{ scan, want time.Duration }{
+		{0, 150 * time.Millisecond},
+		{10 * time.Millisecond, 150 * time.Millisecond},
+		{40 * time.Millisecond, 400 * time.Millisecond},
+		{time.Second, 10 * time.Second},
+	}
+	for _, c := range cases {
+		if got := pollEvery(c.scan); got != c.want {
+			t.Errorf("pollEvery(%v) = %v, want %v", c.scan, got, c.want)
+		}
+	}
+}
+
+func write2(t *testing.T, path, s string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, path, s)
 }

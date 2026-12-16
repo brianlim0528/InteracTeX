@@ -144,3 +144,31 @@ func TestChooseEngine(t *testing.T) {
 		}
 	}
 }
+
+// TestMagicBOMAndTrailingSpace: a UTF-8 BOM on line 1 (Windows editors add
+// one) and trailing whitespace (spaces, tabs, a no-break space) do not hide
+// the magic comments.
+func TestMagicBOMAndTrailingSpace(t *testing.T) {
+	const bom = "\uFEFF"
+	cases := []struct{ src, want string }{
+		{bom + "% !TEX program = xelatex\n", "xelatex"},
+		{bom + "% !TEX program = lualatex \t\r\n", "lualatex"},
+		{"% !TEX program = xelatex\u00a0\n", "xelatex"},
+	}
+	for _, c := range cases {
+		if got := EngineFromMagic([]byte(c.src)); got != c.want {
+			t.Errorf("EngineFromMagic(%q) = %q, want %q", c.src, got, c.want)
+		}
+	}
+
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "main.tex"), "\\documentclass{article}\n")
+	write(t, filepath.Join(dir, "chap", "a.tex"), bom+"% !TEX root = ../main.tex \t\u00a0\r\nhello\n")
+	p, err := Open(filepath.Join(dir, "chap", "a.tex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(p.Main) != "main.tex" {
+		t.Fatalf("Main = %q, want main.tex", p.Main)
+	}
+}

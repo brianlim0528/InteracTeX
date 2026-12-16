@@ -25,6 +25,7 @@ let observer = null;
 let chain = Promise.resolve();
 let lastBuild = null;
 let status = 'connecting';
+let warning = '';          // standing notice from the helper (e.g. truncated scan)
 let changeList = [];       // [{page, box, by}] of the latest build
 let changeVersion = -1;
 let changeIdx = -1;
@@ -141,6 +142,11 @@ async function load(version) {
   if (version < latestVersion || version <= loadedVersion) return; // superseded
   const res = await fetch(`/pdf?v=${version}`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`GET /pdf: ${res.status}`);
+  // The helper always serves its latest good PDF; the header says which
+  // version that is, so change boxes are matched to the bytes on screen.
+  const served = Number(res.headers.get('X-Texview-Version')) || version;
+  if (served <= loadedVersion) return;
+  if (served > latestVersion) latestVersion = served;
   const data = new Uint8Array(await res.arrayBuffer());
   const task = pdfjsLib.getDocument({ data });
   const d = await task.promise;
@@ -148,7 +154,7 @@ async function load(version) {
   const oldTask = docTask;
   doc = d;
   docTask = task;
-  loadedVersion = version;
+  loadedVersion = served;
   live = [];
   if (oldTask) oldTask.destroy();
   renderState();
@@ -271,7 +277,8 @@ function renderState() {
   else if (lastBuild && !lastBuild.ok) text = 'Build failed';
   else if (lastBuild) text = `Up to date (${lastBuild.engine})`;
   else text = 'Waiting for first build…';
-  ui.state.textContent = text;
+  ui.state.textContent = warning ? `${text} — ⚠ ${warning}` : text;
+  ui.state.title = warning;
 
   if (status === 'nolatex') {
     showMessage(`<p><b>No LaTeX installation was found.</b></p>
@@ -327,7 +334,9 @@ function onBuild(b) {
 function connect() {
   const es = new EventSource('/events');
   es.addEventListener('status', (e) => {
-    status = JSON.parse(e.data).state;
+    const st = JSON.parse(e.data);
+    status = st.state;
+    warning = st.warning || '';
     renderState();
     if (lastBuild) renderProblems(lastBuild);
   });

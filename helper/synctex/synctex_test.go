@@ -148,8 +148,8 @@ func TestForwardMergesAndSamples(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(calls) > maxLines {
-		t.Fatalf("%d synctex calls, want <= %d", len(calls), maxLines)
+	if len(calls) != MaxSamples || MaxSamples > 8 {
+		t.Fatalf("%d synctex calls, want %d (<= 8)", len(calls), MaxSamples)
 	}
 	wantPrefix := "1:0:" + filepath.Join(p.Root, "chap", "intro.tex")
 	if calls[0] != wantPrefix || !strings.HasPrefix(calls[len(calls)-1], "200:0:") {

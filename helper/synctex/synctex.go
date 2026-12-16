@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -33,8 +34,10 @@ type Bridge struct {
 	Run func(ctx context.Context, argv []string, dir string) ([]byte, error)
 }
 
-// maxLines caps synctex invocations per forward range (sampled evenly).
-const maxLines = 60
+// MaxSamples caps synctex invocations per forward range (sampled evenly).
+// Each one costs a process start (about 275 ms on MiKTeX), so callers that
+// map many ranges budget them in units of Samples.
+const MaxSamples = 8
 
 // mergeGap is the largest vertical gap (points) between boxes on one page
 // that are still shown as one highlight.
@@ -65,7 +68,8 @@ func (b Bridge) Forward(ctx context.Context, p project.Project, pdf, relFile str
 	}
 	var all []Box
 	var firstErr error
-	for _, n := range sample(lines) {
+	lns := sample(lines)
+	for _, n := range lns {
 		out, err := b.run(ctx, p.Root, "view", "-i", fmt.Sprintf("%d:0:%s", n, abs), "-o", pdf)
 		if err != nil && len(out) == 0 {
 			if ctx.Err() != nil {
@@ -81,33 +85,42 @@ func (b Bridge) Forward(ctx context.Context, p project.Project, pdf, relFile str
 	if len(all) == 0 && firstErr != nil {
 		return nil, firstErr
 	}
-	return merge(all), nil
+	// Sampled lines of one contiguous range are too far apart to merge by
+	// gap, so a sampled range becomes one box per page.
+	gap := float64(mergeGap)
+	if len(lns) < lines.End-lines.Start+1 {
+		gap = math.Inf(1)
+	}
+	return merge(all, gap), nil
 }
 
-// sample returns the lines of r, at most maxLines of them, evenly spread and
+// Samples is the number of synctex invocations Forward makes for r.
+func Samples(r edit.LineRange) int { return len(sample(r)) }
+
+// sample returns the lines of r, at most MaxSamples of them, evenly spread and
 // always including both ends.
 func sample(r edit.LineRange) []int {
 	if r.End < r.Start {
 		r.End = r.Start
 	}
 	n := r.End - r.Start + 1
-	if n <= maxLines {
+	if n <= MaxSamples {
 		out := make([]int, n)
 		for i := range out {
 			out[i] = r.Start + i
 		}
 		return out
 	}
-	out := make([]int, maxLines)
+	out := make([]int, MaxSamples)
 	for i := range out {
-		out[i] = r.Start + i*(n-1)/(maxLines-1)
+		out[i] = r.Start + i*(n-1)/(MaxSamples-1)
 	}
 	return out
 }
 
 // merge unions boxes on the same page whose vertical extents overlap or are
-// within mergeGap points of each other.
-func merge(boxes []Box) []Box {
+// within gap points of each other.
+func merge(boxes []Box, gap float64) []Box {
 	sort.SliceStable(boxes, func(i, j int) bool {
 		if boxes[i].Page != boxes[j].Page {
 			return boxes[i].Page < boxes[j].Page
@@ -118,7 +131,7 @@ func merge(boxes []Box) []Box {
 	for _, bx := range boxes {
 		if len(out) > 0 {
 			last := &out[len(out)-1]
-			if last.Page == bx.Page && bx.Y <= last.Y+last.H+mergeGap {
+			if last.Page == bx.Page && bx.Y <= last.Y+last.H+gap {
 				*last = union(*last, bx)
 				continue
 			}

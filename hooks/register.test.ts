@@ -8,7 +8,13 @@ type OnFn = Parameters<TestBody>[1]
 // read is its JSON line and whose next read waits until stdin is closed.
 // resolveMain plays the helper's % !TEX root resolution; badOutput makes the
 // first line unparsable.
-function fakeEngine(on: OnFn, files: string[], resolveMain = (m: string) => m, badOutput = false) {
+function fakeEngine(
+  on: OnFn,
+  files: string[],
+  resolveMain = (m: string) => m,
+  badOutput = false,
+  host = { platform: 'linux', machine: 'x86_64' },
+) {
   const opened: string[][] = []
   const ended: string[] = []
   const closed: string[] = []
@@ -17,7 +23,8 @@ function fakeEngine(on: OnFn, files: string[], resolveMain = (m: string) => m, b
   const reads = new Map<string, number>()
   mock.clock(on)
 
-  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('session.info', () => ({ value: { platform: host.platform } as never }))
+  on('session.machine', () => ({ value: { sysname: 'Linux', release: '6', machine: host.machine, packageManagers: [], runtimes: [] } }))
   on('session.cwd', () => ({ value: '/work/my paper' }))
   on('command.register', () => ({ value: { command: 'texview' } as never }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -185,4 +192,52 @@ test('unparsable helper output closes the child', async ($, on) => {
   const r = await run($, 'main.tex')
   expect(r.text).toContain('could not start')
   expect(f.closed.length).toBe(1)
+})
+
+test('a machine with no shipped binary gets a clear message', async ($, on) => {
+  const f = fakeEngine(on, ['/work/my paper/main.tex'], undefined, false, { platform: 'linux', machine: 'aarch64' })
+  await $.session.start(START)
+  const r = await run($, 'main.tex')
+  expect(r.text).toContain('texview has no binary for linux/arm64 yet')
+  expect(f.opened.length).toBe(0)
+  // stop still works (nothing is running)
+  expect((await run($, 'stop')).text).toContain('no viewer')
+})
+
+test('Apple silicon picks the darwin-arm64 binary', async ($, on) => {
+  const f = fakeEngine(on, ['/work/my paper/main.tex', '/bin/texview-darwin-arm64'], undefined, false, { platform: 'macos', machine: 'arm64' })
+  await $.session.start(START)
+  await run($, 'main.tex')
+  expect(f.opened.length).toBe(1)
+  expect(f.opened[0]![0]!.endsWith('/bin/texview-darwin-arm64')).toBe(true)
+})
+
+test('a start timeout closes the child', async ($, on) => {
+  const clock = mock.clock(on)
+  const closed: string[] = []
+  let failRead: ((err: Error) => void) | undefined
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('session.machine', () => ({ value: { sysname: 'Linux', release: '6', machine: 'x86_64', packageManagers: [], runtimes: [] } }))
+  on('session.cwd', () => ({ value: '/work/my paper' }))
+  on('command.register', () => ({ value: { command: 'texview' } as never }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('fs.exists', () => ({ value: true }))
+  on('process.open', () => ({ value: { pid: 1 } }))
+  // The helper never prints; its pending read fails once it is closed.
+  on('process.read', () => new Promise<never>((_, reject) => { failRead = reject }))
+  on('process.close', (_, e) => {
+    closed.push(String(e.token))
+    failRead?.(new Error('process closed'))
+    return { value: undefined as never }
+  })
+  // (The losing read then rejects; the mod catches it. The test sandbox does
+  // not surface unhandled rejections, so this checks the timeout path only.)
+  await $.session.start(START)
+  const pending = run($, 'main.tex')
+  await clock.advance(20000)
+  const r = await pending
+  expect(r.text).toContain('timed out')
+  expect(closed.length).toBe(1)
+  await clock.settle()
+  await new Promise((resolve) => setTimeout(resolve, 10))
 })
