@@ -1,0 +1,13 @@
+testdata/**/*.aux
+testdata/**/*.log
+testdata/**/*.synctex.gz
+testdata/**/*.out
+testdata/**/*.toc
+testdata/**/*.bbl
+testdata/**/*.blg
+testdata/**/*.bcf
+testdata/**/*.run.xml
+testdata/**/*.fdb_latexmk
+testdata/**/*.fls
+spike/
+.superpowers/
