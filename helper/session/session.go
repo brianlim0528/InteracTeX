@@ -326,6 +326,31 @@ func (s *Session) scan() (out map[string]fileStat, truncated bool) {
 		}
 		return nil
 	})
+	if truncated {
+		// The walk may have stopped before reaching the files that matter;
+		// always watch the main file and every file of the last good build.
+		rels := []string{}
+		if rel, err := s.p.Rel(s.p.Main); err == nil {
+			rels = append(rels, rel)
+		}
+		s.mu.Lock()
+		for rel := range s.snap {
+			rels = append(rels, rel)
+		}
+		s.mu.Unlock()
+		for _, rel := range rels {
+			if _, ok := out[rel]; ok {
+				continue
+			}
+			abs, err := s.p.Abs(rel)
+			if err != nil {
+				continue
+			}
+			if info, err := os.Stat(abs); err == nil && !info.IsDir() {
+				out[rel] = fileStat{info.ModTime(), info.Size()}
+			}
+		}
+	}
 	return out, truncated
 }
 

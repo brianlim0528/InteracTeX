@@ -527,3 +527,28 @@ func write2(t *testing.T, path, s string) {
 	}
 	write(t, path, s)
 }
+
+// TestScanCapKeepsMain: when the walk is cut off before reaching the main
+// file (walk order is lexical), the main file is still watched.
+func TestScanCapKeepsMain(t *testing.T) {
+	old := maxScanFiles
+	maxScanFiles = 30
+	t.Cleanup(func() { maxScanFiles = old })
+
+	f := setup(t, &fakeBuilder{}, "")
+	f.next(t, 3*time.Second, isBuild)
+	for i := 0; i < 40; i++ {
+		write2(t, filepath.Join(f.p.Root, "aa", fmt.Sprintf("f%02d.txt", i)), "")
+	}
+	stats, truncated := f.s.scan()
+	if !truncated {
+		t.Fatal("scan not truncated")
+	}
+	rel, err := f.p.Rel(f.p.Main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := stats[rel]; !ok {
+		t.Fatalf("main file %s not watched after truncated scan: %v", rel, stats)
+	}
+}

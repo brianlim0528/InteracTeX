@@ -96,6 +96,13 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # If main already has newer helper code, a later run builds those
+          # binaries; committing ours would put stale binaries on top.
+          git fetch origin main
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- helper; then
+            echo "helper changed on main since $GITHUB_SHA; leaving binaries to the newer run"
+            exit 0
+          fi
           chmod +x bin/texview-*
           git add bin
           git update-index --chmod=+x bin/texview-*
