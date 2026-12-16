@@ -14,7 +14,9 @@ beside the chat.
   PDF viewer.
 - **Double-click to edit.** Double-click any spot in the PDF and a small editor opens right
   there with the LaTeX for that paragraph or environment, plus an approximate
-  live preview (KaTeX for math). Save writes it back to the source file.
+  preview that reads like the PDF (paragraphs, headings, bold/italic, lists, and
+  KaTeX for math). Save writes it back to the source file. Drag the popup's
+  bottom-right corner to change its width; texview remembers it.
   If the file changed meanwhile, nothing is overwritten: the popup says so and
   lets you reload that part.
 - **Errors stay visible.** A failed build shows a red bar with the problems

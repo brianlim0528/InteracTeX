@@ -65,7 +65,8 @@ button, select { font: inherit; }
 
 /* click-to-edit popup */
 .popup {
-  position: fixed; z-index: 10; width: min(560px, calc(100vw - 16px));
+  position: fixed; z-index: 10; width: min(760px, calc(100vw - 16px));
+  min-width: 320px; max-width: calc(100vw - 16px); resize: horizontal; /* drag the bottom-right corner */
   max-height: calc(100vh - 16px); overflow: auto;
   background: #fff; color: #222; border: 1px solid #999; border-radius: 6px;
   box-shadow: 0 6px 24px rgba(0,0,0,.35); padding: 8px 10px;
@@ -85,7 +86,7 @@ button, select { font: inherit; }
 .pp-text[hidden] { display: none; }
 .pp-label { color: #888; font-size: 11px; margin-top: 4px; }
 .pp-preview {
-  white-space: pre-wrap; padding: 6px; background: #fafafa; border: 1px dashed #ccc; border-radius: 3px;
+  padding: 6px 10px; background: #fafafa; border: 1px dashed #ccc; border-radius: 3px; text-align: justify; line-height: 1.35;
   max-height: 30vh; overflow: auto; font-family: "Latin Modern Roman", "Times New Roman", serif; font-size: 14px;
 }
 .pp-conflict { display: flex; align-items: center; gap: 8px; padding: 6px; background: #fff3cd; border: 1px solid #e0c060; border-radius: 3px; }
@@ -97,3 +98,13 @@ button, select { font: inherit; }
 .pp-actions button { padding: 3px 12px; cursor: pointer; }
 .pp-actions .primary { background: #2f6fdb; color: #fff; border: 1px solid #2459b0; border-radius: 3px; }
 .pp-actions .primary:disabled { opacity: .5; cursor: default; }
+.pp-preview p { margin: 0; }
+.pp-preview p + p { text-indent: 1.5em; }
+.pp-preview h2, .pp-preview h3, .pp-preview h4, .pp-preview h5 { margin: .5em 0 .3em; font-weight: bold; }
+.pp-preview h2 { font-size: 1.4em; } .pp-preview h3 { font-size: 1.2em; } .pp-preview h4 { font-size: 1.05em; } .pp-preview h5 { font-size: 1em; }
+.pp-preview .pv-display { text-align: center; margin: .5em 0; }
+.pp-preview ul, .pp-preview ol { margin: .3em 0; padding-left: 1.8em; }
+.pp-preview code { font-family: ui-monospace, Consolas, monospace; font-size: .9em; }
+.pp-preview .pv-sc { font-variant: small-caps; }
+.pp-preview .pv-sf { font-family: system-ui, sans-serif; }
+.pp-preview .pv-fn { font-size: .85em; color: #666; }

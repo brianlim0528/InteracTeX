@@ -1,9 +1,15 @@
 // texview click-to-edit popup: double-click the PDF -> SyncTeX reverse search ->
 // edit that source block in place -> guarded save (409 = file changed).
+import { latexToHTML, MATH_ENVS } from './preview.js';
+
 const tv = window.texview;
 const viewer = document.getElementById('viewer');
 
-const MATH_ENVS = ['equation', 'align', 'gather', 'multline', 'alignat', 'flalign', 'eqnarray', 'split', 'CD'];
+// The popup width is kept in a cookie, not localStorage: each helper runs on a
+// new port (a new origin for storage), but cookies are shared across ports.
+const WIDTH_KEY = 'texview_popup_width';
+const getWidth = () => Number((document.cookie.match(new RegExp(`(?:^|; )${WIDTH_KEY}=(\\d+)`)) || [])[1]);
+const setWidth = (w) => { document.cookie = `${WIDTH_KEY}=${w}; path=/; max-age=31536000; SameSite=Strict`; };
 const DELIMITERS = [
   { left: '$$', right: '$$', display: true },
   { left: '\\[', right: '\\]', display: true },
@@ -94,10 +100,13 @@ function showBlock(st, data) {
 }
 
 function renderPreview(st) {
-  st.preview.textContent = st.ta.value;
+  st.preview.innerHTML = latexToHTML(st.ta.value); // escaped by latexToHTML
   if (window.renderMathInElement) {
     try {
-      window.renderMathInElement(st.preview, { delimiters: DELIMITERS, throwOnError: false });
+      // Only the extracted math spans: a literal \$ in text must stay a dollar.
+      for (const m of st.preview.querySelectorAll('.pv-math, .pv-display')) {
+        window.renderMathInElement(m, { delimiters: DELIMITERS, throwOnError: false });
+      }
     } catch (e) {
       console.error('texview preview:', e);
     }
@@ -167,8 +176,18 @@ async function open(target) {
   }
   close();
   const root = el('div', 'popup');
+  const saved = getWidth();
+  if (saved >= 320) root.style.width = `${Math.min(saved, innerWidth - 16)}px`;
   const st = { root, target, busy: false, conflict: false, initial: '' };
   current = st;
+  // The popup's width can be dragged (bottom-right corner); remember it.
+  let shown = false;
+  new ResizeObserver(() => {
+    // (a closed popup is detached and measures 0: don't save that)
+    if (shown && !root.hidden && root.isConnected && root.offsetWidth >= 320) {
+      setWidth(Math.round(root.offsetWidth));
+    }
+  }).observe(root);
 
   const head = el('div', 'pp-head');
   st.loc = el('span', 'pp-loc', '…');
@@ -230,7 +249,11 @@ async function open(target) {
   }
   root.hidden = false;
   place(root, target);
+  requestAnimationFrame(() => { shown = true; });
   if (!st.ta.hidden) st.ta.focus();
+  // The double-click's word selection can land in the new popup; drop it.
+  const sel = window.getSelection();
+  if (sel && root.contains(sel.anchorNode) && !st.ta.contains(sel.anchorNode)) sel.removeAllRanges();
 }
 
 // A double-click on a page opens the editor there; single clicks and drags
