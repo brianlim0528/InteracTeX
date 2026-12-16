@@ -11,3 +11,4 @@ testdata/**/*.fdb_latexmk
 testdata/**/*.fls
 spike/
 .superpowers/
+docs/
