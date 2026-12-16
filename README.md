@@ -119,8 +119,8 @@ plugin.
   `/interactex stop` closes them all, and Claude can close one.
 - **How viewers end.** A viewer with no window showing it closes by itself:
   after 3 hours if you opened it (`/interactex`) or asked Claude for it, after
-  10 minutes if Claude opened it on its own. Both times are settings
-  (`idleMinutes`, `autoIdleMinutes`; 0 means never). Asking for an automatic
+  10 minutes if Claude opened it on its own. Both times are
+  [settings](#settings). Asking for an automatic
   viewer yourself gives it the longer time, and an unwatched automatic viewer
   is reused for the next document Claude opens on its own. Claude can list the
   running viewers (who opened each, how long it has had no window); one that
@@ -141,8 +141,7 @@ plugin.
   If the Browser pane is hidden, press Ctrl+Shift+B (Cmd+Shift+B on a Mac).
 - **Engine**, by precedence: the engine picker in the viewer's toolbar (for
   this session) > a `% !TEX program = xelatex` magic comment in the main
-  file > the plugin setting `engine` (in `/config`, or the install screen) >
-  `pdflatex`.
+  file > the plugin setting [`engine`](#settings) > `pdflatex`.
 - Build files (`.aux`, `.log`, `.synctex.gz`, the PDF) go to a temporary
   folder, not next to your main file: your project folder stays as you left
   it. The folder is removed when the viewer closes (or, if it was killed, by
@@ -150,6 +149,28 @@ plugin.
 - Click-to-edit works for files inside the project folder (the folder of the
   main file). Files pulled in with `\input` from **outside the project folder
   are not watched and cannot be edited** from the viewer.
+
+## Settings
+
+| Setting | Shown as | Values | Default | What it does |
+|---|---|---|---|---|
+| `engine` | LaTeX engine | `pdflatex`, `xelatex`, `lualatex` | `pdflatex` | The engine used when the main file has no `% !TEX program = ...` line. The toolbar's engine menu overrides it for one viewer. |
+| `autoOpen` | Open the viewer | `when I ask`, `when I work on a LaTeX document` | `when I ask` | Whether Claude opens a viewer only when you ask, or by itself as soon as it starts working on a `.tex` document with you. |
+| `idleMinutes` | Close an unwatched viewer after (minutes) | a number; `0` = never | `180` | A viewer you opened (`/interactex`) or asked Claude for closes after this long with no window showing it. |
+| `autoIdleMinutes` | Close an unwatched automatic viewer after (minutes) | a number; `0` = never | `10` | The same, for a viewer Claude opened on its own. |
+
+**Where to change them:** the install screen asks for them; later, in a
+terminal session, `/config` lists them under the plugin. They are stored in
+your user settings (`~/.claude/settings.json`), where you can also edit them by
+hand, then run `/reload-plugins`:
+
+```json
+"pluginConfigs": {
+  "interactex": {
+    "options": { "autoOpen": "when I work on a LaTeX document", "autoIdleMinutes": 10 }
+  }
+}
+```
 
 ## Security
 
