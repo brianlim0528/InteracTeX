@@ -9,7 +9,9 @@ beside the chat.
   recompiles and refreshes the PDF, keeping your scroll position.
 - **Change highlights.** The regions that changed glow and fade out over
   about 10 seconds. Edits Claude made are tinted differently from other
-  edits. The toolbar's "N changes ‹ ›" jumps between them.
+  edits. The toolbar's "‹ N changes ›" counts every place changed since you
+  last pressed ✓ (across any number of builds) and jumps between them; ✓
+  marks them seen and starts the count again.
 - **Select and copy.** Drag over the PDF to select text and copy it, as in any
   PDF viewer.
 - **Double-click to edit.** Double-click any spot in the PDF and a small editor opens

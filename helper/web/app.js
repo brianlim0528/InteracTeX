@@ -26,8 +26,8 @@ let chain = Promise.resolve();
 let lastBuild = null;
 let status = 'connecting';
 let warning = '';          // standing notice from the helper (e.g. truncated scan)
-let changeList = [];       // [{page, box, by}] of the latest build
-let changeVersion = -1;
+let changeList = [];       // [{page, box, by}] changed since seenVersion
+let seenVersion = 0;       // PDF version the counter counts from (✓ moves it)
 let changeIdx = -1;
 let live = [];             // highlights still fading: [{page, box, by, t0}]
 
@@ -68,16 +68,9 @@ const tv = window.texview = {
       if (d.version !== loadedVersion) return; // a newer PDF is on its way
       for (const h of pagesEl.querySelectorAll('.hl:not(.hl-nav)')) h.remove();
       live = [];
-      changeVersion = loadedVersion;
-      changeList = [];
-      changeIdx = -1;
       for (const c of d.changes) {
-        for (const b of c.boxes || []) {
-          if (addHighlight(b.page, b, 'other')) changeList.push({ page: b.page, box: b, by: 'other' });
-        }
+        for (const b of c.boxes || []) addHighlight(b.page, b, 'other');
       }
-      changeList.sort((a, b) => a.page - b.page || a.box.y - b.box.y);
-      renderChanges();
     });
   },
 };
@@ -223,6 +216,7 @@ async function load(version) {
   live = [];
   if (oldTask) oldTask.destroy();
   renderState();
+  await countChanges();
 }
 
 // relayout re-lays the same PDF (zoom, resize) and redraws highlights that
@@ -283,24 +277,57 @@ function scrollToBox(page, b) {
   viewer.scrollTo({ top: Math.max(0, y - viewer.clientHeight / 3), behavior: 'smooth' });
 }
 
+// drawChanges flashes what one build changed (highlights fade); the counter
+// is separate (countChanges).
 function drawChanges(c) {
   // Boxes belong to one PDF version: drop them if another one is shown
   // (a newer build superseded that version before it loaded).
   if (c.version !== undefined && c.version !== loadedVersion) return;
-  if (changeVersion !== loadedVersion) {
-    changeVersion = loadedVersion;
-    changeList = [];
-    changeIdx = -1;
-  }
   const fresh = [];
   for (const b of c.boxes || []) {
-    if (addHighlight(b.page, b, c.by)) fresh.push({ page: b.page, box: b, by: c.by });
+    if (addHighlight(b.page, b, c.by)) fresh.push({ page: b.page, box: b });
   }
-  changeList.push(...fresh);
-  changeList.sort((a, b) => a.page - b.page || a.box.y - b.box.y);
   if (fresh.length && !fresh.some((f) => boxVisible(f.page, f.box))) {
     scrollToBox(fresh[0].page, fresh[0].box);
   }
+}
+
+// countChanges lists, for the ‹ n changes › counter, every place that
+// changed since the PDF version marked as seen (seenVersion), across any
+// number of builds, located in the PDF on screen. ✓ marks them all seen.
+async function countChanges() {
+  if (!loadedVersion) return;
+  if (!seenVersion) seenVersion = loadedVersion;
+  if (seenVersion === loadedVersion) {
+    changeList = [];
+  } else {
+    const res = await fetch('/since', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ version: seenVersion }),
+    });
+    if (res.status === 410) { // too old to compare: start counting afresh
+      seenVersion = loadedVersion;
+      changeList = [];
+    } else {
+      if (!res.ok) return;
+      const d = await res.json();
+      if (d.version !== loadedVersion) return; // a newer PDF is on its way
+      changeList = [];
+      for (const c of d.changes) {
+        for (const b of c.boxes || []) changeList.push({ page: b.page, box: b, by: 'other' });
+      }
+      changeList.sort((a, b) => a.page - b.page || a.box.y - b.box.y);
+    }
+  }
+  changeIdx = -1;
+  renderChanges();
+}
+
+function markSeen() {
+  seenVersion = loadedVersion;
+  changeList = [];
+  changeIdx = -1;
   renderChanges();
 }
 
@@ -425,6 +452,7 @@ function connect() {
 ui.errorToggle.addEventListener('click', () => { ui.problems.hidden = !ui.problems.hidden; });
 $('chg-prev').addEventListener('click', () => jumpChange(-1));
 $('chg-next').addEventListener('click', () => jumpChange(1));
+$('chg-seen').addEventListener('click', markSeen);
 
 function setZoom(z) {
   zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
