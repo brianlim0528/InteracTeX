@@ -52,7 +52,9 @@ const helpers = new Map<string, Helper>()
 // The file a user typed (normalised) -> the resolved main it led to.
 const aliases = new Map<string, string>()
 // Starts in flight, by typed file, so a quick second /interactex waits for it.
-const pending = new Map<string, Promise<{ h: Helper; isReused: boolean }>>()
+const pending = new Map<string, Promise<Ensured>>()
+// from: the document a reused automatic viewer showed before.
+type Ensured = { h: Helper; isReused: boolean; from?: string }
 let binary: string | undefined
 let isWindows = false
 
@@ -287,7 +289,7 @@ async function openViewer($: $, url: string): Promise<boolean> {
 // ensure returns the running helper for the file the user typed, starting
 // one if needed. Helpers are keyed by the main file the helper resolved, so
 // a chapter file with `% !TEX root` and its main file share one helper.
-async function ensure($: $, typed: string, engine: string, origin: Origin): Promise<{ h: Helper; isReused: boolean }> {
+async function ensure($: $, typed: string, engine: string, origin: Origin): Promise<Ensured> {
   const typedKey = norm(typed)
   const known = helpers.get(aliases.get(typedKey) ?? typedKey)
   if (known?.isAlive) {
@@ -301,11 +303,12 @@ async function ensure($: $, typed: string, engine: string, origin: Origin): Prom
   if (origin === 'auto') {
     const spare = await spareAuto($)
     if (spare) {
+      const from = spare.main
       const d = await helperPost($, spare, '/switch', { main: typed })
       if (typeof d?.main === 'string') {
         rekey(spare, d.main)
         aliases.set(typedKey, norm(d.main))
-        return { h: spare, isReused: true }
+        return { h: spare, isReused: true, from }
       }
     }
   }
@@ -379,19 +382,23 @@ type Where = 'pane' | 'browser'
 // is no pane (a terminal) it answers a link for any browser. It answers
 // what to tell the person.
 async function view($: $, typed: string, engine: string, origin: Origin, where: Where = 'pane'): Promise<{ text: string; url?: string }> {
-  const { h, isReused } = await ensure($, typed, engine, origin)
-  const name = basename(h.main)
-  const verb = isReused ? 'reopened' : 'showing'
+  const { h, isReused, from } = await ensure($, typed, engine, origin)
+  // A reused automatic viewer names both documents by folder and file, as
+  // they are often both main.tex.
+  const short = (p: string) => `${basename(dirname(p))}${isWindows ? '\\' : '/'}${basename(p)}`
+  const name = from ? short(h.main) : basename(h.main)
+  const verb = isReused && !from ? 'reopened' : 'showing'
+  const reuse = from ? ` (reusing the unwatched viewer that showed ${short(from)})` : ''
   if (where === 'pane' && (await openViewer($, isReused ? await freshLink($, h) : h.url))) {
     return {
-      text: `${DISPLAY}: ${verb} ${name} in the Browser pane. If it is hidden, press Ctrl+Shift+B (Cmd+Shift+B on a Mac). ` +
+      text: `${DISPLAY}: ${verb} ${name} in the Browser pane${reuse}. If it is hidden, press Ctrl+Shift+B (Cmd+Shift+B on a Mac). ` +
         `/${NAME} stop closes it.`,
     }
   }
   // No pane here (a terminal): hand out a link, and open a browser only when asked.
   const opened = where === 'browser' ? await helperPost($, h, '/browser') : undefined
   if (typeof opened?.url === 'string') {
-    return { text: `${DISPLAY}: ${verb} ${name} in your default browser. /${NAME} stop closes it.`, url: opened.url }
+    return { text: `${DISPLAY}: ${verb} ${name} in your default browser${reuse}. /${NAME} stop closes it.`, url: opened.url }
   }
   const url = await freshLink($, h)
   return {
