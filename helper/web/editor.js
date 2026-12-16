@@ -163,10 +163,34 @@ async function reload(st) {
     st.conflictBox.hidden = true;
     st.saveBtn.disabled = false;
     setMsg(st, 'Reloaded. Your text is kept below to copy from.');
-    place(st.root, st.target);
+    if (!st.moved) place(st.root, st.target);
   } catch (e) {
     setMsg(st, e.message, 'err');
   }
+}
+
+// dragging calls move(start, dx, dy) while the pointer is dragged from el
+// (when ok(event) allows it), with start = begin() taken at pointerdown.
+function dragging(el, ok, begin, move, end) {
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !ok(e)) return;
+    e.preventDefault();
+    const s = begin();
+    const x0 = e.clientX, y0 = e.clientY;
+    el.setPointerCapture(e.pointerId);
+    document.body.classList.add('pp-dragging');
+    const onMove = (ev) => move(s, ev.clientX - x0, ev.clientY - y0);
+    const onUp = () => {
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+      document.body.classList.remove('pp-dragging');
+      if (end) end();
+    };
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+  });
 }
 
 async function open(target) {
@@ -178,18 +202,11 @@ async function open(target) {
   const root = el('div', 'popup');
   const saved = getWidth();
   if (saved >= 320) root.style.width = `${Math.min(saved, innerWidth - 16)}px`;
-  const st = { root, target, busy: false, conflict: false, initial: '' };
+  const st = { root, target, busy: false, conflict: false, initial: '', moved: false };
   current = st;
-  // The popup's width can be dragged (bottom-right corner); remember it.
-  let shown = false;
-  new ResizeObserver(() => {
-    // (a closed popup is detached and measures 0: don't save that)
-    if (shown && !root.hidden && root.isConnected && root.offsetWidth >= 320) {
-      setWidth(Math.round(root.offsetWidth));
-    }
-  }).observe(root);
 
   const head = el('div', 'pp-head');
+  head.title = 'Drag to move';
   st.loc = el('span', 'pp-loc', '…');
   head.append(st.loc, el('span', 'grow'), el('span', 'pp-hint', 'Ctrl+Enter save · Esc cancel'));
   st.before = el('pre', 'pp-ctx');
@@ -216,10 +233,32 @@ async function open(target) {
   st.saveBtn = el('button', 'primary', 'Save');
   actions.append(cancelBtn, st.saveBtn);
 
-  root.append(head, st.before, st.ta, st.after, st.conflictBox, st.mineBox,
-    el('div', 'pp-label', 'Preview (approximate)'), st.preview, st.msg, actions);
+  const body = el('div', 'pp-body');
+  body.append(st.before, st.ta, st.after, st.conflictBox, st.mineBox,
+    el('div', 'pp-label', 'Preview (approximate)'), st.preview, st.msg);
+  const grip = el('div', 'pp-grip');
+  grip.title = 'Drag to resize';
+  root.append(head, body, actions, grip);
   root.hidden = true;
   document.body.appendChild(root);
+
+  // Drag the header to move the popup; drag the corner grip to resize it.
+  dragging(head, (e) => !e.target.closest('button, a, input, textarea'), () => {
+    const r = root.getBoundingClientRect();
+    return { x: r.left, y: r.top };
+  }, (s, dx, dy) => {
+    const m = 8;
+    root.style.left = `${Math.max(m, Math.min(s.x + dx, innerWidth - root.offsetWidth - m))}px`;
+    root.style.top = `${Math.max(m, Math.min(s.y + dy, innerHeight - root.offsetHeight - m))}px`;
+    st.moved = true;
+  });
+  dragging(grip, () => true, () => {
+    const r = root.getBoundingClientRect();
+    return { w: r.width, h: r.height, left: r.left, top: r.top };
+  }, (s, dx, dy) => {
+    root.style.width = `${Math.max(320, Math.min(s.w + dx, innerWidth - s.left - 8))}px`;
+    root.style.height = `${Math.max(220, Math.min(s.h + dy, innerHeight - s.top - 8))}px`;
+  }, () => setWidth(Math.round(root.offsetWidth)));
 
   let timer = 0;
   st.ta.addEventListener('input', () => {
@@ -249,7 +288,6 @@ async function open(target) {
   }
   root.hidden = false;
   place(root, target);
-  requestAnimationFrame(() => { shown = true; });
   if (!st.ta.hidden) st.ta.focus();
   // The double-click's word selection can land in the new popup; drop it.
   const sel = window.getSelection();
