@@ -20,6 +20,7 @@ type page struct {
 	dirty  bool
 	poke   chan struct{} // asks the page to flash its Apply buttons
 	others chan int      // latest count of OTHER pages holding unapplied edits
+	sent   int           // the count last put on others (pages start at 0)
 }
 
 func newPages(limit time.Duration) *pages {
@@ -71,6 +72,10 @@ func (ps *pages) tellLocked() {
 		if pg.dirty {
 			n--
 		}
+		if n == pg.sent {
+			continue // nothing new for this page
+		}
+		pg.sent = n
 		select {
 		case <-pg.others:
 		default:
