@@ -1,5 +1,5 @@
 ---
-name: interactex
+name: using-interactex
 description: How to work with InteracTeX, the live LaTeX PDF viewer: when to open or close it with the mcp__interactex__open / mcp__interactex__stop tools, which file to pass, how it behaves in the desktop app versus a terminal, and how to edit .tex files while the person watches. Use when the person wants to see, preview or interactively edit a LaTeX (.tex) document, asks about the viewer, or reports something they see in it.
 ---
 

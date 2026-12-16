@@ -352,21 +352,22 @@ function running(): string {
   return live.length ? `Viewers running: ${live.map((h) => h.main).join(', ')}.` : 'No viewer is running.'
 }
 
+// resolveTex turns a typed or model-given path into an existing .tex file,
+// or answers why not. (At the top level: the engine follows $ only into
+// functions declared here.)
+async function resolveTex($: $, arg: string): Promise<{ main?: string; error?: string }> {
+  if (binary === undefined) binary = await pickBinary($) // sets isWindows
+  if (unsupported) return { error: unsupported }
+  if (!/\.tex$/i.test(arg)) return { error: `${DISPLAY}: expected a .tex file. ${USAGE}` }
+  const main = isAbs(arg) ? arg : joinPath(await $.session.cwd(), arg)
+  if (!(await $.fs.exists(main))) return { error: `${DISPLAY}: File not found: ${main}` }
+  return { main }
+}
+
 export const register: Register = (on, options) => {
   const configured = String(options.engine ?? 'pdflatex').trim().toLowerCase()
   const engine = ENGINES.includes(configured) ? configured : 'pdflatex'
   const autoOpen = String(options.autoOpen ?? '') === AUTO_ON
-
-  // resolveTex turns a typed or model-given path into an existing .tex file,
-  // or answers why not.
-  async function resolveTex($: $, arg: string): Promise<{ main?: string; error?: string }> {
-    if (binary === undefined) binary = await pickBinary($) // sets isWindows
-    if (unsupported) return { error: unsupported }
-    if (!/\.tex$/i.test(arg)) return { error: `${DISPLAY}: expected a .tex file. ${USAGE}` }
-    const main = isAbs(arg) ? arg : joinPath(await $.session.cwd(), arg)
-    if (!(await $.fs.exists(main))) return { error: `${DISPLAY}: File not found: ${main}` }
-    return { main }
-  }
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -424,7 +425,7 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  on('command.run', { command: NAME }, async ($, e) => {
+  on('command.run', { command: 'interactex' }, async ($, e) => {
     const arg = unquote(e.args)
     if (!arg) return { text: `${USAGE} ${running()}` }
     if (arg === 'stop') return { text: await stopViewers($) }
@@ -437,7 +438,7 @@ export const register: Register = (on, options) => {
     }
   })
 
-  on('tool.run', { tool: `mcp__${NAME}__open` }, async ($, e) => {
+  on('tool.run', { tool: 'mcp__interactex__open' }, async ($, e) => {
     const args = e as unknown as { file?: unknown; where?: unknown }
     const file = typeof args.file === 'string' ? unquote(args.file) : ''
     if (!file) return { deny: 'Give the main .tex file to open.' }
@@ -454,7 +455,7 @@ export const register: Register = (on, options) => {
     }
   })
 
-  on('tool.run', { tool: `mcp__${NAME}__stop` }, async ($, e) => {
+  on('tool.run', { tool: 'mcp__interactex__stop' }, async ($, e) => {
     const args = e as unknown as { file?: unknown }
     const file = typeof args.file === 'string' && args.file ? unquote(args.file) : undefined
     const text = await stopViewers($, file)
