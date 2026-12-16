@@ -1,0 +1,369 @@
+// texview viewer: renders the helper's PDF with PDF.js, reloads on each
+// build, draws fading change highlights and shows build problems.
+import * as pdfjsLib from './vendor/pdfjs/pdf.min.mjs';
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/vendor/pdfjs/pdf.worker.min.mjs';
+
+const $ = (id) => document.getElementById(id);
+const viewer = $('viewer');
+const ui = {
+  spinner: $('spinner'), state: $('state'), message: $('message'),
+  errorbar: $('errorbar'), errorToggle: $('errorbar-toggle'), problems: $('problems'),
+  changes: $('changes'), chgLabel: $('chg-label'), engine: $('engine'),
+};
+
+const FADE_MS = 10000;
+const MIN_ZOOM = 0.3, MAX_ZOOM = 5;
+
+let pagesEl = $('pages');
+let doc = null;            // current PDFDocumentProxy
+let docTask = null;        // its loading task (owns the worker-side document)
+let loadedVersion = 0;     // version of the PDF on screen
+let latestVersion = 0;     // newest version announced by the helper
+let zoom = 1;              // multiplier of fit-width
+let observer = null;
+let chain = Promise.resolve();
+let lastBuild = null;
+let status = 'connecting';
+let changeList = [];       // [{page, box, by}] of the latest build
+let changeVersion = -1;
+let changeIdx = -1;
+
+// Public contract for editor.js (Task 10).
+const tv = window.texview = {
+  scale: 1,
+  pageSizes: [], // [{w, h}] in PDF points, index = page - 1
+  toPdfCoords(pageEl, clientX, clientY) {
+    const r = pageEl.getBoundingClientRect();
+    const page = Number(pageEl.dataset.page);
+    const sz = tv.pageSizes[page - 1];
+    return { page, x: (clientX - r.left) * sz.w / r.width, y: (clientY - r.top) * sz.h / r.height };
+  },
+  openEditor: null, // set by editor.js
+};
+
+// Run async steps (PDF loads, highlight drawing) strictly in order.
+function enqueue(fn) {
+  chain = chain.then(fn).catch((e) => console.error('texview:', e));
+  return chain;
+}
+
+// ---------- rendering ----------
+
+function fitScale(sizes) {
+  const maxW = Math.max(...sizes.map((s) => s.w));
+  const avail = Math.max(200, viewer.clientWidth - 32);
+  return (avail / maxW) * zoom;
+}
+
+// Scroll anchor: the first page whose bottom is below the top of the view,
+// plus how far into it the view starts.
+function getAnchor() {
+  const top = viewer.scrollTop;
+  for (const el of pagesEl.children) {
+    if (el.offsetTop + el.offsetHeight > top) {
+      return { page: Number(el.dataset.page), frac: (top - el.offsetTop) / el.offsetHeight };
+    }
+  }
+  return { page: 1, frac: 0 };
+}
+
+function restoreAnchor(a) {
+  const el = pageEl(a.page) || pagesEl.lastElementChild;
+  if (el) viewer.scrollTop = el.offsetTop + a.frac * el.offsetHeight;
+}
+
+function pageEl(n) {
+  return pagesEl.querySelector(`.page[data-page="${n}"]`);
+}
+
+async function renderPage(el) {
+  if (el._rendered) return;
+  el._rendered = true;
+  const page = await el._doc.getPage(Number(el.dataset.page));
+  const dpr = window.devicePixelRatio || 1;
+  const vp = page.getViewport({ scale: el._scale * dpr });
+  const canvas = el.querySelector('canvas');
+  canvas.width = Math.floor(vp.width);
+  canvas.height = Math.floor(vp.height);
+  await page.render({ canvas, viewport: vp }).promise;
+}
+
+function makePages(d, sizes, scale) {
+  const box = document.createElement('div');
+  box.id = 'pages';
+  sizes.forEach((sz, i) => {
+    const el = document.createElement('div');
+    el.className = 'page';
+    el.dataset.page = String(i + 1);
+    el.style.width = `${Math.floor(sz.w * scale)}px`;
+    el.style.height = `${Math.floor(sz.h * scale)}px`;
+    el.appendChild(document.createElement('canvas'));
+    const ov = document.createElement('div');
+    ov.className = 'overlay';
+    el.appendChild(ov);
+    el._doc = d;
+    el._scale = scale;
+    box.appendChild(el);
+  });
+  return box;
+}
+
+// show lays out d (a new PDF, or the same one at a new zoom), pre-renders
+// the pages around the current scroll position off screen, then swaps.
+async function show(d) {
+  const anchor = getAnchor();
+  const sizes = [];
+  for (let i = 1; i <= d.numPages; i++) {
+    const vp = (await d.getPage(i)).getViewport({ scale: 1 });
+    sizes.push({ w: vp.width, h: vp.height });
+  }
+  const scale = fitScale(sizes);
+  const box = makePages(d, sizes, scale);
+  const first = Math.min(anchor.page, sizes.length);
+  const pre = [first, first + 1].filter((n) => n <= sizes.length).map((n) => box.children[n - 1]);
+  await Promise.all(pre.map(renderPage));
+
+  if (observer) observer.disconnect();
+  pagesEl.replaceWith(box);
+  pagesEl = box;
+  tv.scale = scale;
+  tv.pageSizes = sizes;
+  restoreAnchor(anchor);
+  observer = new IntersectionObserver((entries) => {
+    for (const e of entries) if (e.isIntersecting) renderPage(e.target).catch(console.error);
+  }, { root: viewer, rootMargin: '600px 0px' });
+  for (const el of box.children) observer.observe(el);
+}
+
+async function load(version) {
+  if (version < latestVersion || version <= loadedVersion) return; // superseded
+  const res = await fetch(`/pdf?v=${version}`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`GET /pdf: ${res.status}`);
+  const data = new Uint8Array(await res.arrayBuffer());
+  const task = pdfjsLib.getDocument({ data });
+  const d = await task.promise;
+  await show(d);
+  const oldTask = docTask;
+  doc = d;
+  docTask = task;
+  loadedVersion = version;
+  if (oldTask) oldTask.destroy();
+  renderState();
+}
+
+async function relayout() {
+  if (doc) await show(doc);
+}
+
+// ---------- highlights ----------
+
+function addHighlight(page, b, by) {
+  const el = pageEl(page);
+  const sz = tv.pageSizes[page - 1];
+  if (!el || !sz) return null;
+  const pad = 2; // points
+  const hl = document.createElement('div');
+  hl.className = `hl ${by === 'claude' ? 'hl-claude' : 'hl-other'}`;
+  hl.style.left = `${((b.x - pad) / sz.w) * 100}%`;
+  hl.style.top = `${((b.y - pad) / sz.h) * 100}%`;
+  hl.style.width = `${((b.w + 2 * pad) / sz.w) * 100}%`;
+  hl.style.height = `${((b.h + 2 * pad) / sz.h) * 100}%`;
+  el.querySelector('.overlay').appendChild(hl);
+  hl.getBoundingClientRect(); // commit the start state before fading
+  requestAnimationFrame(() => hl.classList.add('fading'));
+  setTimeout(() => hl.remove(), FADE_MS + 500);
+  return hl;
+}
+
+function boxVisible(page, b) {
+  const el = pageEl(page);
+  if (!el) return false;
+  const sz = tv.pageSizes[page - 1];
+  const r = el.getBoundingClientRect();
+  const v = viewer.getBoundingClientRect();
+  const top = r.top + (b.y / sz.h) * r.height;
+  const bottom = top + (b.h / sz.h) * r.height;
+  return bottom > v.top && top < v.bottom;
+}
+
+function scrollToBox(page, b) {
+  const el = pageEl(page);
+  if (!el) return;
+  const sz = tv.pageSizes[page - 1];
+  const y = el.offsetTop + (b.y / sz.h) * el.offsetHeight;
+  viewer.scrollTo({ top: Math.max(0, y - viewer.clientHeight / 3), behavior: 'smooth' });
+}
+
+function drawChanges(c) {
+  if (changeVersion !== loadedVersion) {
+    changeVersion = loadedVersion;
+    changeList = [];
+    changeIdx = -1;
+  }
+  const fresh = [];
+  for (const b of c.boxes || []) {
+    if (addHighlight(b.page, b, c.by)) fresh.push({ page: b.page, box: b, by: c.by });
+  }
+  changeList.push(...fresh);
+  changeList.sort((a, b) => a.page - b.page || a.box.y - b.box.y);
+  if (fresh.length && !fresh.some((f) => boxVisible(f.page, f.box))) {
+    scrollToBox(fresh[0].page, fresh[0].box);
+  }
+  renderChanges();
+}
+
+function renderChanges() {
+  const n = changeList.length;
+  ui.changes.hidden = n === 0;
+  const word = n === 1 ? 'change' : 'changes';
+  ui.chgLabel.textContent = changeIdx >= 0 ? `${changeIdx + 1}/${n} ${word}` : `${n} ${word}`;
+}
+
+function jumpChange(step) {
+  const n = changeList.length;
+  if (!n) return;
+  changeIdx = changeIdx < 0 ? (step > 0 ? 0 : n - 1) : (changeIdx + step + n) % n;
+  const c = changeList[changeIdx];
+  scrollToBox(c.page, c.box);
+  addHighlight(c.page, c.box, c.by);
+  renderChanges();
+}
+
+// ---------- status, errors, messages ----------
+
+function showMessage(html) {
+  ui.message.hidden = !html;
+  ui.message.innerHTML = html ? `<div class="box">${html}</div>` : '';
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
+}
+
+function renderState() {
+  ui.spinner.hidden = status !== 'compiling';
+  let text;
+  if (status === 'connecting') text = 'Connecting…';
+  else if (status === 'disconnected') text = 'Disconnected from texview helper';
+  else if (status === 'compiling') text = 'Compiling…';
+  else if (status === 'nolatex') text = 'LaTeX not found';
+  else if (lastBuild && !lastBuild.ok) text = 'Build failed';
+  else if (lastBuild) text = `Up to date (${lastBuild.engine})`;
+  else text = 'Waiting for first build…';
+  ui.state.textContent = text;
+
+  if (status === 'nolatex') {
+    showMessage(`<p><b>No LaTeX installation was found.</b></p>
+      <p>texview needs MiKTeX or TeX Live on your PATH.</p>
+      <p><a href="https://miktex.org/download" target="_blank" rel="noopener">Install MiKTeX</a>
+      &nbsp;·&nbsp; <a href="https://www.tug.org/texlive/" target="_blank" rel="noopener">Install TeX Live</a></p>
+      <p>Then restart the viewer.</p>`);
+  } else if (!doc && lastBuild && !lastBuild.ok) {
+    showMessage('<p><b>The document did not compile.</b></p><p>See the problems listed above.</p>');
+  } else if (!doc) {
+    showMessage(status === 'compiling' ? '<p>Compiling…</p>' : '<p>Waiting for the first build…</p>');
+  } else {
+    showMessage('');
+  }
+}
+
+function renderProblems(b) {
+  if (b.ok || status === 'nolatex') {
+    ui.errorbar.hidden = true;
+    ui.problems.hidden = true;
+    return;
+  }
+  const probs = b.problems || [];
+  const n = probs.length;
+  ui.errorbar.hidden = false;
+  ui.errorToggle.textContent = `Build failed — ${n} problem${n === 1 ? '' : 's'}` +
+    (doc ? ' (showing the last good PDF)' : '');
+  ui.problems.innerHTML = '';
+  for (const p of probs) {
+    const li = document.createElement('li');
+    const loc = p.file ? `${p.file}${p.line ? ':' + p.line : ''}` : '';
+    li.innerHTML = `${loc ? `<span class="loc">${esc(loc)}</span>` : ''}${esc(p.msg)}`;
+    if (p.file && p.line) {
+      li.className = 'link';
+      li.title = 'Edit this spot';
+      li.addEventListener('click', () => tv.openEditor && tv.openEditor(p.file, p.line));
+    }
+    ui.problems.appendChild(li);
+  }
+}
+
+// ---------- events ----------
+
+function onBuild(b) {
+  lastBuild = b;
+  if (b.engine) ui.engine.value = b.engine;
+  renderProblems(b);
+  if (b.version > latestVersion) latestVersion = b.version;
+  if (b.version > loadedVersion) enqueue(() => load(b.version));
+  renderState();
+}
+
+function connect() {
+  const es = new EventSource('/events');
+  es.addEventListener('status', (e) => {
+    status = JSON.parse(e.data).state;
+    renderState();
+    if (lastBuild) renderProblems(lastBuild);
+  });
+  es.addEventListener('build', (e) => onBuild(JSON.parse(e.data)));
+  es.addEventListener('changes', (e) => {
+    const c = JSON.parse(e.data);
+    enqueue(() => drawChanges(c));
+  });
+  es.onerror = () => {
+    if (es.readyState !== EventSource.OPEN) {
+      status = 'disconnected';
+      renderState();
+    }
+  };
+}
+
+// ---------- toolbar ----------
+
+ui.errorToggle.addEventListener('click', () => { ui.problems.hidden = !ui.problems.hidden; });
+$('chg-prev').addEventListener('click', () => jumpChange(-1));
+$('chg-next').addEventListener('click', () => jumpChange(1));
+
+function setZoom(z) {
+  zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
+  enqueue(relayout);
+}
+$('zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
+$('zoom-out').addEventListener('click', () => setZoom(zoom / 1.2));
+$('zoom-fit').addEventListener('click', () => setZoom(1));
+
+ui.engine.addEventListener('change', async () => {
+  const engine = ui.engine.value.toLowerCase();
+  try {
+    const res = await fetch('/engine', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engine }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (e) {
+    ui.state.textContent = `Could not switch engine: ${e.message}`;
+    if (lastBuild && lastBuild.engine) ui.engine.value = lastBuild.engine;
+  }
+});
+
+let resizeTimer = 0;
+let lastWidth = viewer.clientWidth;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (viewer.clientWidth !== lastWidth) {
+      lastWidth = viewer.clientWidth;
+      enqueue(relayout);
+    }
+  }, 150);
+});
+
+renderState();
+connect();

@@ -472,3 +472,23 @@ func TestSaveIntoEmptyFile(t *testing.T) {
 func (e *env) cookieName() string {
 	return "texview_" + e.ts.URL[strings.LastIndex(e.ts.URL, ":")+1:]
 }
+
+func TestStaticServesViewer(t *testing.T) {
+	e := setup(t)
+	cases := map[string]string{
+		"/":                                "text/html",
+		"/static/app.js":                   "text/javascript",
+		"/static/style.css":                "text/css",
+		"/static/vendor/pdfjs/pdf.min.mjs": "text/javascript",
+		"/static/vendor/pdfjs/pdf.worker.min.mjs": "text/javascript",
+	}
+	for path, ctype := range cases {
+		r := e.do(t, "GET", path, "", auth)
+		if r.StatusCode != 200 || !strings.HasPrefix(r.Header.Get("Content-Type"), ctype) {
+			t.Errorf("%s: %d %q, want 200 %s", path, r.StatusCode, r.Header.Get("Content-Type"), ctype)
+		}
+	}
+	if r := e.do(t, "GET", "/static/app.js", "", nil); r.StatusCode != 403 {
+		t.Errorf("static without auth: %d", r.StatusCode)
+	}
+}
