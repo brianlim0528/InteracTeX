@@ -49,11 +49,13 @@ type BuildData struct {
 }
 
 // ChangesData lists PDF regions changed in one source file by the last
-// successful build. By is "claude" (hinted by the mod) or "other".
+// successful build. By is "claude" (hinted by the mod) or "other". Version
+// is the PDF version the boxes belong to.
 type ChangesData struct {
-	File  string        `json:"file"`
-	Boxes []synctex.Box `json:"boxes"`
-	By    string        `json:"by"`
+	File    string        `json:"file"`
+	Boxes   []synctex.Box `json:"boxes"`
+	By      string        `json:"by"`
+	Version int           `json:"version"`
 }
 
 // Builder compiles a project (compile.Runner).
@@ -373,6 +375,7 @@ func (s *Session) finish(bd BuildData, state string, changes ...ChangesData) {
 	s.lastBuild = &bd
 	s.emitLocked(Event{"build", bd})
 	for _, c := range changes {
+		c.Version = bd.Version
 		s.emitLocked(Event{"changes", c})
 	}
 	s.mu.Unlock()

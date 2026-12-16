@@ -6,7 +6,9 @@ type OnFn = Parameters<TestBody>[1]
 
 // Stand-ins for the engine beneath the mod: a fake helper child whose first
 // read is its JSON line and whose next read waits until stdin is closed.
-function fakeEngine(on: OnFn, files: string[]) {
+// resolveMain plays the helper's % !TEX root resolution; badOutput makes the
+// first line unparsable.
+function fakeEngine(on: OnFn, files: string[], resolveMain = (m: string) => m, badOutput = false) {
   const opened: string[][] = []
   const ended: string[] = []
   const closed: string[] = []
@@ -33,7 +35,12 @@ function fakeEngine(on: OnFn, files: string[]) {
     reads.set(t, i + 1)
     if (i === 0) {
       const k = reads.size
-      return { value: { stream: 'stdout', text: `{"url":"http://127.0.0.1:4000${k}/open?t=tok","token":"tok","port":4000${k}}\n` } as never }
+      const main = resolveMain(opened[k - 1]![2]!)
+      const root = main.slice(0, main.lastIndexOf('/'))
+      const text = badOutput
+        ? 'panic: something broke\n'
+        : JSON.stringify({ url: `http://127.0.0.1:4000${k}/open?t=tok`, token: 'tok', port: 40000 + k, main, root }) + '\n'
+      return { value: { stream: 'stdout', text } as never }
     }
     await new Promise<void>((resolve) => waiting.set(t, resolve))
     return { value: { exit: { code: 0, signal: null } } as never }
@@ -49,7 +56,7 @@ function fakeEngine(on: OnFn, files: string[]) {
     return { value: undefined as never }
   })
   on('tool.call', (_, e) => {
-    previews.push(String((e as { url?: string }).url))
+    if (String(e.tool) === 'mcp__Claude_Browser__preview_start') previews.push(String((e as { url?: string }).url))
     return { result: [{ type: 'text', text: '{"tabId":"seed","navOk":true}' }] as never }
   })
   return { opened, ended, closed, previews }
@@ -125,4 +132,57 @@ test('an Edit to a .tex file under the project sends a hint', async ($, on) => {
   expect(hints[0]!.token).toBe('tok')
   expect(JSON.parse(String(hints[0]!.body))).toEqual({ file: '/work/my paper/chap/intro.tex' })
   expect(f.opened.length).toBe(1)
+})
+
+const START = { cwd: '/work/my paper', surface: 'desktop', isInteractive: true } as const
+const toMain = (m: string) => (m.endsWith('/chap/intro.tex') ? '/work/my paper/main.tex' : m)
+
+test('a chapter file with TEX root shares the main file helper and gets hints', async ($, on) => {
+  const f = fakeEngine(on, ['/work/my paper/main.tex', '/work/my paper/chap/intro.tex'], toMain)
+  const hints: string[] = []
+  on('http.fetch', (_, e) => {
+    hints.push(e.url)
+    return { value: { status: 204, ok: true, headers: {}, text: '' } as never }
+  })
+  await $.session.start(START)
+  await run($, 'chap/intro.tex')
+  expect(f.opened.length).toBe(1)
+
+  // An edit to main.tex (the resolved root's file) is hinted.
+  await $.tool.call({ tool: 'Edit', file_path: '/work/my paper/main.tex', old_string: 'a', new_string: 'b' } as never)
+  expect(hints).toEqual(['http://127.0.0.1:40001/hint'])
+
+  // The main file itself, and the chapter again, reuse the same helper.
+  expect((await run($, 'main.tex')).text).toContain('reopened')
+  expect((await run($, 'chap/intro.tex')).text).toContain('reopened')
+  expect(f.opened.length).toBe(1)
+  expect(f.previews.length).toBe(3)
+})
+
+test('main first, then its chapter: the duplicate helper is stopped', async ($, on) => {
+  const f = fakeEngine(on, ['/work/my paper/main.tex', '/work/my paper/chap/intro.tex'], toMain)
+  await $.session.start(START)
+  await run($, 'main.tex')
+  const r = await run($, 'chap/intro.tex')
+  expect(r.text).toContain('reopened')
+  expect(f.opened.length).toBe(2) // the second start found an existing project
+  expect(f.ended.length).toBe(1) // and was closed again
+  expect(f.previews).toEqual(['http://127.0.0.1:40001/open?t=tok', 'http://127.0.0.1:40001/open?t=tok'])
+  await run($, 'stop')
+  expect(f.ended.length).toBe(2)
+})
+
+test('two quick /texview calls start one helper', async ($, on) => {
+  const f = fakeEngine(on, ['/work/my paper/main.tex'])
+  await $.session.start(START)
+  await Promise.all([run($, 'main.tex'), run($, 'main.tex')])
+  expect(f.opened.length).toBe(1)
+})
+
+test('unparsable helper output closes the child', async ($, on) => {
+  const f = fakeEngine(on, ['/work/my paper/main.tex'], undefined, true)
+  await $.session.start(START)
+  const r = await run($, 'main.tex')
+  expect(r.text).toContain('could not start')
+  expect(f.closed.length).toBe(1)
 })

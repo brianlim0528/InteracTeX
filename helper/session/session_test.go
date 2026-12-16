@@ -302,8 +302,12 @@ func TestIncludedFileChange(t *testing.T) {
 	f := setup(t, &fakeBuilder{}, "")
 	f.next(t, 3*time.Second, isBuild)
 	write(t, filepath.Join(f.p.Root, "chap", "intro.tex"), "i1\nI2\ni3\n")
+	b := f.next(t, 3*time.Second, isBuild).Data.(BuildData)
 	e := f.next(t, 3*time.Second, isChanges)
 	cd := e.Data.(ChangesData)
+	if cd.Version != b.Version || cd.Version < 2 {
+		t.Fatalf("changes version %d, build version %d", cd.Version, b.Version)
+	}
 	if cd.File != "chap/intro.tex" || fmt.Sprint(cd.Boxes) != fmt.Sprint([]synctex.Box{{Page: 1, Y: 2, H: 1}}) {
 		t.Fatalf("changes = %+v", cd)
 	}

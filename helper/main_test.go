@@ -86,3 +86,44 @@ func TestMainPrintsURL(t *testing.T) {
 		t.Fatal("run did not return after stdin closed")
 	}
 }
+
+func TestMainReportsResolvedRoot(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "my paper")
+	os.MkdirAll(filepath.Join(dir, "chap"), 0o755)
+	main := filepath.Join(dir, "main.tex")
+	os.WriteFile(main, []byte("\\documentclass{article}\n\\begin{document}\n\\input{chap/intro}\n\\end{document}\n"), 0o644)
+	chap := filepath.Join(dir, "chap", "intro.tex")
+	os.WriteFile(chap, []byte("% !TEX root = ../main.tex\nHi.\n"), 0o644)
+
+	stdinR, stdinW := io.Pipe()
+	stdoutR, stdoutW := io.Pipe()
+	code := make(chan int, 1)
+	go func() {
+		code <- run([]string{"--main", chap}, stdinR, stdoutW)
+		stdoutW.Close()
+	}()
+	line, err := bufio.NewReader(stdoutR).ReadString('\n')
+	if err != nil {
+		t.Fatalf("reading JSON line: %v", err)
+	}
+	go io.Copy(io.Discard, stdoutR)
+	var info struct {
+		Main string `json:"main"`
+		Root string `json:"root"`
+	}
+	if err := json.Unmarshal([]byte(line), &info); err != nil {
+		t.Fatalf("bad JSON %q: %v", line, err)
+	}
+	if !strings.EqualFold(filepath.Clean(info.Main), filepath.Clean(main)) || !strings.EqualFold(filepath.Clean(info.Root), filepath.Clean(dir)) {
+		t.Fatalf("main=%q root=%q, want %q %q", info.Main, info.Root, main, dir)
+	}
+	stdinW.Close()
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Fatalf("exit %d", c)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("run did not return after stdin closed")
+	}
+}

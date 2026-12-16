@@ -54,7 +54,6 @@ button, select { font: inherit; }
 }
 .hl-other  { background: rgba(255, 200, 0, .45); outline: 1px solid rgba(220, 160, 0, .7); }
 .hl-claude { background: rgba(140, 110, 255, .38); outline: 1px solid rgba(110, 80, 230, .7); }
-.hl.fading { opacity: 0; }
 
 #message {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;

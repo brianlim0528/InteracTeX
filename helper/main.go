@@ -92,7 +92,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 		URL   string `json:"url"`
 		Token string `json:"token"`
 		Port  int    `json:"port"`
-	}{fmt.Sprintf("http://127.0.0.1:%d/open?t=%s", port, token), token, port})
+		Main  string `json:"main"` // resolved main file (after % !TEX root)
+		Root  string `json:"root"` // project root directory
+	}{fmt.Sprintf("http://127.0.0.1:%d/open?t=%s", port, token), token, port, p.Main, p.Root})
 	fmt.Fprintf(stdout, "%s\n", line)
 
 	<-ctx.Done()

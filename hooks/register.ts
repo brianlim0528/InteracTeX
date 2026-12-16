@@ -8,8 +8,8 @@ import type { EngineInterface, Register } from 'claude-code'
 type $ = EngineInterface
 
 type Helper = {
-  main: string // absolute path of the main .tex file
-  root: string // its directory, normalised (for matching edited files)
+  main: string // the main .tex file as the helper resolved it (% !TEX root)
+  root: string // the helper's project root, normalised (for matching edited files)
   child: Parameters<$['process']['end']>[0]['token']
   url: string
   token: string
@@ -23,8 +23,12 @@ const USAGE = 'Usage: /texview <file.tex> to open the live PDF viewer, /texview 
 const START_TIMEOUT_MS = 20000
 const STOP_WAIT_MS = 3000
 
-// One helper per main file, keyed by its normalised absolute path.
+// One helper per resolved main file, keyed by its normalised path.
 const helpers = new Map<string, Helper>()
+// The file a user typed (normalised) -> the resolved main it led to.
+const aliases = new Map<string, string>()
+// Starts in flight, by typed file, so a quick second /texview waits for it.
+const pending = new Map<string, Promise<{ h: Helper; isReused: boolean }>>()
 let binary: string | undefined
 let isWindows = false
 
@@ -130,10 +134,19 @@ async function start($: $, main: string, engine: string): Promise<Helper> {
     await $.process.close({ token: child }).catch(() => {})
     throw new Error(first.err.trim() || 'the helper did not start')
   }
-  const info = JSON.parse(first.line) as { url: string; token: string; port: number }
+  let info: { url?: string; token?: string; port?: number; main?: string; root?: string }
+  try {
+    info = JSON.parse(first.line)
+  } catch {
+    info = {}
+  }
+  if (!info.url || !info.token || !info.port) {
+    await $.process.close({ token: child }).catch(() => {})
+    throw new Error(`unexpected helper output: ${first.line.slice(0, 200)}`)
+  }
   const h: Helper = {
-    main,
-    root: norm(dirname(main)),
+    main: info.main || main,
+    root: norm(info.root || dirname(main)),
     child,
     url: info.url,
     token: info.token,
@@ -148,7 +161,7 @@ async function start($: $, main: string, engine: string): Promise<Helper> {
 // stop closes the helper's stdin (it exits on EOF and removes its temp
 // files), and kills it only if it is still running after a short wait.
 async function stop($: $, h: Helper): Promise<void> {
-  helpers.delete(norm(h.main))
+  if (helpers.get(norm(h.main)) === h) helpers.delete(norm(h.main))
   try {
     await $.process.end({ token: h.child })
   } catch {
@@ -178,14 +191,39 @@ async function openViewer($: $, url: string): Promise<boolean> {
   }
 }
 
-async function view($: $, main: string, engine: string) {
-  const key = norm(main)
-  let h = helpers.get(key)
-  const isReused = !!h && h.isAlive
-  if (!h || !h.isAlive) {
-    h = await start($, main, engine)
-    helpers.set(key, h)
+// ensure returns the running helper for the file the user typed, starting
+// one if needed. Helpers are keyed by the main file the helper resolved, so
+// a chapter file with `% !TEX root` and its main file share one helper.
+async function ensure($: $, typed: string, engine: string): Promise<{ h: Helper; isReused: boolean }> {
+  const typedKey = norm(typed)
+  const known = helpers.get(aliases.get(typedKey) ?? typedKey)
+  if (known?.isAlive) return { h: known, isReused: true }
+  const inFlight = pending.get(typedKey)
+  if (inFlight) return inFlight
+  const p = (async () => {
+    const fresh = await start($, typed, engine)
+    const key = norm(fresh.main)
+    aliases.set(typedKey, key)
+    const existing = helpers.get(key)
+    if (existing?.isAlive) {
+      // Same project already running (reached via another file): keep it.
+      await stop($, fresh)
+      return { h: existing, isReused: true }
+    }
+    helpers.set(key, fresh)
+    return { h: fresh, isReused: false }
+  })()
+  pending.set(typedKey, p)
+  try {
+    return await p
+  } finally {
+    pending.delete(typedKey)
   }
+}
+
+async function view($: $, typed: string, engine: string) {
+  const { h, isReused } = await ensure($, typed, engine)
+  const main = h.main
   const name = basename(main)
   if (await openViewer($, h.url)) {
     return {
@@ -194,11 +232,13 @@ async function view($: $, main: string, engine: string) {
     }
   }
   return {
-    text: `texview: the viewer for ${name} is running, but the Browser pane could not be opened automatically.`,
+    text: `texview: the viewer for ${name} is running, but the Browser pane could not be opened automatically. Claude can open it for you; the link works once, so if the page says "token already used", run /texview again.`,
     context: [
       `The texview viewer for ${main} is running. Open it for the user in the built-in Browser pane ` +
         `by calling mcp__Claude_Browser__preview_start with url "${h.url}". ` +
-        'If that tool is not available, tell the user to open that link in the Browser pane themselves.',
+        'If that tool is not available, tell the user to open that link in the Browser pane themselves. ' +
+        'The link is single-use and works in the built-in Browser pane (which keeps the login cookie); ' +
+        'if the page says "token already used", run /texview again.',
     ],
   }
 }

@@ -28,6 +28,7 @@ let status = 'connecting';
 let changeList = [];       // [{page, box, by}] of the latest build
 let changeVersion = -1;
 let changeIdx = -1;
+let live = [];             // highlights still fading: [{page, box, by, t0}]
 
 // Public contract for editor.js (Task 10).
 const tv = window.texview = {
@@ -148,20 +149,33 @@ async function load(version) {
   doc = d;
   docTask = task;
   loadedVersion = version;
+  live = [];
   if (oldTask) oldTask.destroy();
   renderState();
 }
 
+// relayout re-lays the same PDF (zoom, resize) and redraws highlights that
+// are still fading.
 async function relayout() {
-  if (doc) await show(doc);
+  if (!doc) return;
+  await show(doc);
+  const now = performance.now();
+  live = live.filter((h) => now - h.t0 < FADE_MS);
+  for (const h of live) addHighlight(h.page, h.box, h.by, h.t0);
 }
 
 // ---------- highlights ----------
 
-function addHighlight(page, b, by) {
+// addHighlight draws a fading box; t0 (when it first appeared) lets a
+// redraw after zoom continue the fade where it was.
+function addHighlight(page, b, by, t0) {
   const el = pageEl(page);
   const sz = tv.pageSizes[page - 1];
   if (!el || !sz) return null;
+  const isNew = t0 === undefined;
+  if (isNew) t0 = performance.now();
+  const left = FADE_MS - (performance.now() - t0);
+  if (left <= 0) return null;
   const pad = 2; // points
   const hl = document.createElement('div');
   hl.className = `hl ${by === 'claude' ? 'hl-claude' : 'hl-other'}`;
@@ -169,10 +183,13 @@ function addHighlight(page, b, by) {
   hl.style.top = `${((b.y - pad) / sz.h) * 100}%`;
   hl.style.width = `${((b.w + 2 * pad) / sz.w) * 100}%`;
   hl.style.height = `${((b.h + 2 * pad) / sz.h) * 100}%`;
+  hl.style.opacity = String(left / FADE_MS);
+  hl.style.transitionDuration = `${left}ms`;
   el.querySelector('.overlay').appendChild(hl);
   hl.getBoundingClientRect(); // commit the start state before fading
-  requestAnimationFrame(() => hl.classList.add('fading'));
-  setTimeout(() => hl.remove(), FADE_MS + 500);
+  requestAnimationFrame(() => { hl.style.opacity = '0'; });
+  setTimeout(() => hl.remove(), left + 500);
+  if (isNew) live.push({ page, box: b, by, t0 });
   return hl;
 }
 
@@ -196,6 +213,9 @@ function scrollToBox(page, b) {
 }
 
 function drawChanges(c) {
+  // Boxes belong to one PDF version: drop them if another one is shown
+  // (a newer build superseded that version before it loaded).
+  if (c.version !== undefined && c.version !== loadedVersion) return;
   if (changeVersion !== loadedVersion) {
     changeVersion = loadedVersion;
     changeList = [];

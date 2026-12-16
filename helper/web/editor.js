@@ -110,7 +110,7 @@ function setMsg(st, text, kind) {
 }
 
 async function save(st) {
-  if (st.busy || st.conflict) return;
+  if (!st.data || st.busy || st.conflict) return; // no block loaded yet
   st.busy = true;
   st.saveBtn.disabled = true;
   setMsg(st, 'Saving…');
