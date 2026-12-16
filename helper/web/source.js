@@ -2,7 +2,7 @@
 // editor of the .tex source, keeping your place both ways via SyncTeX.
 // Like the popup, edits are a buffer: Ctrl+Enter or Apply writes the whole
 // file (guarded: 409 if it changed meanwhile); nothing is written otherwise.
-import { markText, clearMarks, syncLayer, refreshConflict } from './editor.js';
+import { markText, clearMarks, syncLayer, refreshConflict, markFresh } from './editor.js';
 import { mergeParagraphs, resolveMine, text as mergedText } from './merge.js';
 
 const tv = window.texview;
@@ -27,6 +27,7 @@ const st = {
   busy: false,
   // fields shared with the popup's marking helpers (editor.js)
   ta: ui.text, hlLayer: ui.hl, markTimer: 0, compareLabel: ui.cmpLabel, compareText: ui.cmpText,
+  compareBox: ui.compare,
   compareMerge: null,
 };
 
@@ -281,6 +282,7 @@ ui.text.addEventListener('input', () => {
   updateGutter();
   render();
   if (!ui.hl.hidden && !conflictOpen()) clearMarks(st); // offsets no longer match
+  st.freshMine = null;
   if (conflictOpen() && !refreshTimer) {
     refreshTimer = setTimeout(() => { refreshTimer = 0; if (conflictOpen()) refreshConflict(st); }, 150);
   }
@@ -429,12 +431,14 @@ async function follow() {
       const m = mergeParagraphs(base, mine, theirs);
       put(resolveMine(m.hunks));
       if (conflictOpen()) {
+        markFresh(st, mine, base);
         showCompare();
         setMsg('The file changed again: its version is updated below and the conflicts are recomputed against your text.', true);
       } else if (m.clean) {
         markText(st, mine, ui.text.value);
         setMsg('The file changed in other paragraphs; those changes are merged into your edits (marked). Apply to save both.');
       } else {
+        markFresh(st, mine, base);
         showCompare();
         setMsg('The file changed a paragraph you are editing (marked in both). Edit yours, or choose below; Apply waits until then.', true);
       }

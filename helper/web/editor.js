@@ -244,6 +244,7 @@ function mergeOutside(st, d) {
     // sides started from (st.cfBase), so an unsettled clash stays a clash
     // instead of being decided for the user by this second change.
     st.ta.value = resolveMine(m.hunks);
+    markFresh(st, mine, base);
     showCompare(st);
     setMsg(st, 'The file changed again: its version is updated below and the conflicts are recomputed against your text.', 'warn');
   } else if (m.clean) {
@@ -259,6 +260,7 @@ function mergeOutside(st, d) {
     // user's text where it does, and show the clashes side by side.
     st.cfBase = base;
     st.ta.value = resolveMine(m.hunks);
+    markFresh(st, mine, base);
     showCompare(st);
     setMsg(st, 'The file changed the same lines you are editing (marked in both boxes). Edit yours, or choose below.', 'warn');
   }
@@ -389,6 +391,11 @@ function refreshConflict(st) {
     for (const [s, e] of wordChanges(tb, mb).added) mineRanges.words.push([m0 + s, m0 + e]);
     for (const [s, e] of wordChanges(mb, tb).added) theirsRanges.words.push([t0 + s, t0 + e]);
   }
+  // Yellow: what the file's latest change brought in where it does not clash
+  // (markFresh), in both boxes; the clashes keep their red / green.
+  const outside = (rs, lines) => rs.filter(([s, e]) => !lines.some(([a, b]) => s < b && e > a));
+  mineRanges.fresh = outside(st.freshMine || [], mineRanges.lines);
+  theirsRanges.fresh = outside(st.freshTheirs || [], theirsRanges.lines);
   st.compareLabel.textContent = cl.length
     ? `Version now in the file (for example Claude’s edit) — ${cl.length} conflicting part${cl.length > 1 ? 's' : ''} marked`
     : 'Version now in the file — no conflicting lines left';
@@ -396,24 +403,24 @@ function refreshConflict(st) {
   paint(st.hlLayer, mine, mineRanges, 'mine');
   st.hlLayer.append('\n');
   syncLayer(st);
-  st.hlLayer.hidden = !cl.length;
+  st.hlLayer.hidden = !cl.length && !mineRanges.fresh.length;
   st.compareText.textContent = '';
   paint(st.compareText, theirs, theirsRanges, 'theirs');
 }
 
 // paint appends text to box with conflict lines and differing words wrapped
 // in spans (classes pp-cf-line / pp-cf-word plus pp-cf-<side>).
-function paint(box, text, { lines, words }, side) {
+function paint(box, text, { lines, words, fresh = [] }, side) {
   const cuts = new Set([0, text.length]);
-  for (const [s, e] of [...lines, ...words]) { cuts.add(s); cuts.add(e); }
+  for (const [s, e] of [...lines, ...words, ...fresh]) { cuts.add(s); cuts.add(e); }
   const pts = [...cuts].filter((p) => p >= 0 && p <= text.length).sort((a, b) => a - b);
   const inAny = (rs, a, b) => rs.some(([s, e]) => a >= s && b <= e);
   for (let i = 0; i + 1 < pts.length; i++) {
     const [a, b] = [pts[i], pts[i + 1]];
     const seg = text.slice(a, b);
-    const line = inAny(lines, a, b), word = inAny(words, a, b);
-    if (!line && !word) { box.append(seg); continue; }
-    box.append(el('span', `pp-cf-${side}${line ? ' pp-cf-line' : ''}${word ? ' pp-cf-word' : ''}`, seg));
+    const line = inAny(lines, a, b), word = inAny(words, a, b), fr = inAny(fresh, a, b);
+    if (!line && !word && !fr) { box.append(seg); continue; }
+    box.append(el('span', `pp-cf-${side}${line ? ' pp-cf-line' : ''}${word ? ' pp-cf-word' : ''}${fr ? ' pp-cf-fresh' : ''}`, seg));
   }
 }
 
@@ -802,6 +809,7 @@ async function open(target) {
   let timer = 0;
   st.ta.addEventListener('input', () => {
     if (!st.hlLayer.hidden) clearMarks(st); // offsets no longer match
+    st.freshMine = null;
     updateButton(st);
     if (timer) return;
     timer = setTimeout(() => {
@@ -866,4 +874,20 @@ tv.buildListeners.push(() => { if (current) track(current); });
 
 // Shared with the source view (source.js), which keeps the same fields on its
 // own state: ta, hlLayer, markTimer, initial, compareLabel, compareText.
-export { markText, clearMarks, syncLayer, refreshConflict };
+export { markText, clearMarks, syncLayer, refreshConflict, markFresh };
+
+// markFresh notes, while a conflict is open, what the file's latest change
+// brought in where it does not clash: the merged words in the edit box
+// (from mineBefore to its text now) and the changed words in the file's
+// version (from theirsBefore to st.initial). refreshConflict paints them
+// yellow in both boxes; they go after a few seconds, or from the edit box
+// as soon as the user types (offsets move).
+function markFresh(st, mineBefore, theirsBefore) {
+  st.freshMine = wordChanges(mineBefore, st.ta.value).added;
+  st.freshTheirs = wordChanges(theirsBefore, st.initial).added;
+  clearTimeout(st.freshTimer);
+  st.freshTimer = setTimeout(() => {
+    st.freshMine = st.freshTheirs = null;
+    if (!st.compareBox.hidden) refreshConflict(st);
+  }, 5000);
+}

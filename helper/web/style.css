@@ -269,3 +269,5 @@ body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fi
 #src-compare { flex: 1 1 0; min-height: 0; margin: 4px 8px 8px; }
 #src-compare[hidden] { display: none; }
 #src-compare .pp-cmp-text { flex: 1; min-height: 0; max-height: none; white-space: pre; word-break: normal; font: 13px/18px ui-monospace, Consolas, monospace; tab-size: 4; padding: 6px 10px; }
+/* merged in from the file during a conflict (not clashing): yellow in both */
+.pp-cf-fresh { background: #ffe066; border-radius: 2px; box-shadow: 0 0 0 1px #f0c419; }
