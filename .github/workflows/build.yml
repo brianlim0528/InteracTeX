@@ -24,9 +24,29 @@ jobs:
       - run: go test ./...
       - run: go test -tags latex ./...
 
-  build:
-    needs: test
+  changes:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      helper: ${{ steps.diff.outputs.helper }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        run: |
+          before="${{ github.event.before }}"
+          if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+            echo "helper=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$before" "$GITHUB_SHA" | grep -qE '^(helper/|\.github/workflows/build\.yml$)'; then
+            echo "helper=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "helper=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: [test, changes]
+    if: needs.changes.outputs.helper == 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -68,6 +88,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          chmod +x bin/texview-*
           git add bin
+          git update-index --chmod=+x bin/texview-*
           git diff --cached --quiet || git commit -m "build: binaries for ${GITHUB_SHA::7} [skip ci]"
           git push
