@@ -245,7 +245,7 @@ function mergeOutside(st, d) {
     // instead of being decided for the user by this second change.
     st.ta.value = resolveMine(m.hunks);
     showCompare(st);
-    setMsg(st, 'The file changed again; its newest change is merged where it does not clash. Conflicts are still marked.', 'warn');
+    setMsg(st, 'The file changed again: its version is updated below and the conflicts are recomputed against your text.', 'warn');
   } else if (m.clean) {
     const caret = st.ta.selectionStart;
     st.ta.value = mergedText(m.hunks, THEIRS);
@@ -345,19 +345,34 @@ function showCompare(st) {
   st.root.classList.add('pp-conflict-mode');
   refreshConflict(st);
   layoutConflict(st);
-  if (opening) {
-    flash(st);
-    st.compareBox.classList.remove('pp-updated');
-    void st.compareBox.offsetWidth;
-    st.compareBox.classList.add('pp-updated');
-    const first = st.compareText.querySelector('.pp-cf-line');
-    if (first) st.compareText.scrollTop = Math.max(0, first.offsetTop - 20);
+  // Flash on opening and on every later change of the file, so a new
+  // version never slips in unnoticed: the panel, the preview, and the
+  // conflict marks in both boxes.
+  flash(st);
+  for (const box of [st.compareBox, st.hlLayer, st.compareText]) {
+    const cls = box === st.compareBox ? 'pp-updated' : 'pp-cf-pulse';
+    box.classList.remove(cls);
+    void box.offsetWidth; // restart the animation
+    box.classList.add(cls);
   }
+  const first = st.compareText.querySelector('.pp-cf-line');
+  if (first && (opening || !visibleIn(st.compareText, first))) {
+    st.compareText.scrollTop += first.getBoundingClientRect().top - st.compareText.getBoundingClientRect().top - 20;
+  }
+}
+
+function visibleIn(box, node) {
+  const b = box.getBoundingClientRect(), n = node.getBoundingClientRect();
+  return n.bottom > b.top && n.top < b.bottom;
 }
 
 // refreshConflict recomputes the clash from the current edit box (it
 // changes as the user resolves it) and redraws the marks in both boxes.
 function refreshConflict(st) {
+  // A repaint while typing must not replay the arrival pulse (showCompare
+  // adds it back after repainting when the file really changed).
+  st.hlLayer.classList.remove('pp-cf-pulse');
+  st.compareText.classList.remove('pp-cf-pulse');
   const mine = st.ta.value;
   const theirs = st.initial;
   const m = merge3(st.cfBase, mine, theirs);

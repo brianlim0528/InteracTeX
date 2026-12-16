@@ -244,3 +244,9 @@ body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fi
 .pp-pv-toggle .grow { flex: 1; }
 /* in conflict mode nothing in the body shrinks: the body scrolls instead */
 .popup.pp-conflict-mode .pp-body > * { flex-shrink: 0; }
+/* conflict marks pulse when the file's version (re)arrives */
+.pp-cf-pulse .pp-cf-line { animation: pp-cf-pulse 1.8s ease-out; }
+@keyframes pp-cf-pulse {
+  0%, 25% { box-shadow: 0 0 0 2px #f0c419; }
+  100% { box-shadow: 0 0 0 2px transparent; }
+}
