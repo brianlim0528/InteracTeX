@@ -57,7 +57,7 @@ beside the chat.
   edits, changes to other paragraphs are merged in (marked), and a paragraph
   you both changed opens the file's version below the editor (Keep mine /
   Take file's / Combine; Apply and switching wait until it is settled).
-- **Errors stay visible.** A failed build shows a red bar; **Show details** opens the
+- **Errors stay visible.** A failed build shows a red bar (and gives an open editor a red edge); **Show details** opens the
   problems (click one to edit that line) and keeps the last good PDF on screen.
 
 ## Requirements

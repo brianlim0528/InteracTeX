@@ -52,6 +52,8 @@ const tv = window.texview = {
   // shownVersion is the PDF version on screen (the source view notes it
   // when it hides the PDF).
   get shownVersion() { return loadedVersion; },
+  // buildFailed is true while the latest build failed (the popup edge turns red).
+  get buildFailed() { return !!(lastBuild && !lastBuild.ok); },
   // markSince marks, in one colour whoever made them, everything that changed
   // since PDF version v was on screen (back from the source view). Edits
   // highlighted while the PDF was hidden are replaced by this one picture.

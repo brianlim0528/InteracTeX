@@ -698,6 +698,7 @@ async function open(target) {
   if (saved >= 320) root.style.width = `${Math.min(saved, innerWidth - 16)}px`;
   const st = { root, target, busy: false, conflict: false, initial: '', moved: false, applied: false, full: null };
   current = st;
+  markBuild(st);
 
   const head = el('div', 'pp-head');
   head.title = 'Drag to move';
@@ -925,7 +926,12 @@ window.openEditor = tv.openEditor;
 // Follow outside changes to the open popup's file: when a change is noticed
 // (compiling) and again when the build finishes.
 tv.statusListeners.push((s) => { if (current && s.state === 'compiling') track(current); });
-tv.buildListeners.push(() => { if (current) track(current); });
+tv.buildListeners.push(() => { if (current) { markBuild(current); track(current); } });
+
+// markBuild gives the popup a red edge while the document does not compile.
+function markBuild(st) {
+  st.root.classList.toggle('pp-build-failed', tv.buildFailed);
+}
 
 // Shared with the source view (source.js), which keeps the same fields on its
 // own state: ta, hlLayer, markTimer, initial, compareLabel, compareText.

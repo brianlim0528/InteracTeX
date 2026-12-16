@@ -86,6 +86,10 @@ button, select { font: inherit; }
   display: flex; flex-direction: column; gap: 4px;
 }
 .popup[hidden] { display: none; }
+.popup.pp-build-failed {
+  border-color: #b3261e;
+  box-shadow: 0 0 0 2px #b3261e, 0 6px 24px rgba(0,0,0,.35);
+}
 .pp-head { display: flex; align-items: center; gap: 6px; }
 .pp-head .grow { flex: 1; }
 .pp-loc { font-weight: 600; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
