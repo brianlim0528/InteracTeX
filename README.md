@@ -24,12 +24,13 @@ beside the chat.
   top bar to move the editor and its bottom-right corner to resize it; texview
   remembers its width and position.
 - **Outside edits while the editor is open.** If Claude (or anything else) changes
-  the paragraph you have open, the editor follows: with nothing unapplied it
-  shows the new text with the changes marked the same way. With unapplied edits, changes to other
-  lines are merged into your text by themselves, with the changed words
-  marked yellow and a red bar where words were removed (hover the box to see
-  them); if both of you changed the same lines, a panel shows the file's version with **Keep mine**, **Take
-  file's** or **Combine** (both versions in the box between `% <<<<<<<` and
+  the paragraph you have open, the editor follows. Changed words are marked
+  yellow in the edit box and a red bar shows where words were removed (hover
+  the box to see them); the marks fade after a few seconds. With nothing
+  unapplied it simply shows the new text. With unapplied edits, changes to
+  other lines are merged into your text; if both of you changed the same
+  line, a panel shows the file's version with **Keep mine**, **Take file's**
+  or **Combine** (both versions in the box between `% <<<<<<<` and
   `% >>>>>>>` comment lines, to tidy up).
 - **PDF ⇄ TeX.** The PDF / TeX switch in the toolbar swaps the PDF for an editor
   of the .tex source (any file of the project, from the file menu) and back,
