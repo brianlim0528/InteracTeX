@@ -1,7 +1,7 @@
 // texview click-to-edit popup: double-click the PDF -> SyncTeX reverse search ->
 // edit that source block in place -> guarded save (409 = file changed).
 import { latexToHTML, MATH_ENVS } from './preview.js';
-import { merge3, match, text as mergedText, wordChanges } from './merge.js';
+import { merge3, text as mergedText, wordChanges, resolveMine, conflictLines } from './merge.js';
 
 const tv = window.texview;
 const viewer = document.getElementById('viewer');
@@ -247,8 +247,12 @@ function mergeOutside(st, d) {
     markText(st, mine, st.ta.value);
     flash(st);
   } else {
-    showCompare(st, base, theirs, m);
-    setMsg(st, 'The file changed the same lines you are editing. Choose below how to combine them.', 'warn');
+    // Like git: take the file's change wherever it does not clash, keep the
+    // user's text where it does, and show the clashes side by side.
+    st.cfBase = base;
+    st.ta.value = resolveMine(m.hunks);
+    showCompare(st);
+    setMsg(st, 'The file changed the same lines you are editing (marked in both boxes). Edit yours, or choose below.', 'warn');
   }
   updateButton(st);
   renderPreview(st);
@@ -320,32 +324,125 @@ function flash(st) {
   }
 }
 
-// showCompare shows the file's version under the edit box, its changed
-// lines marked, with three ways to settle the clash.
-function showCompare(st, base, theirs, m) {
-  const view = st.compareText;
-  view.textContent = '';
-  const b = base.split('\n');
-  const t = theirs.split('\n');
-  const inBase = match(t, b);
-  t.forEach((line, i) => {
-    const row = el('div', inBase[i] < 0 ? 'pp-cmp-line pp-cmp-new' : 'pp-cmp-line', line || ' ');
-    view.appendChild(row);
-  });
-  st.compareMerge = m;
+// ---------- conflicts (both changed the same lines) ----------
+
+// showCompare opens the compare panel for the clash between the popup's text
+// and the file's (st.initial), both descended from st.cfBase. Like a git
+// conflict, the clashing lines are tinted in both boxes (yours red, the
+// file's green), with the words that differ marked darker. The panel and the
+// edit box share the popup half and half; the preview is below (scroll).
+function showCompare(st) {
+  const opening = st.compareBox.hidden;
   st.compareBox.hidden = false;
-  flash(st);
-  st.compareBox.classList.remove('pp-updated');
-  void st.compareBox.offsetWidth;
-  st.compareBox.classList.add('pp-updated');
+  st.root.classList.add('pp-conflict-mode');
+  refreshConflict(st);
+  layoutConflict(st);
+  if (opening) {
+    flash(st);
+    st.compareBox.classList.remove('pp-updated');
+    void st.compareBox.offsetWidth;
+    st.compareBox.classList.add('pp-updated');
+    const first = st.compareText.querySelector('.pp-cf-line');
+    if (first) st.compareText.scrollTop = Math.max(0, first.offsetTop - 20);
+  }
+}
+
+// refreshConflict recomputes the clash from the current edit box (it
+// changes as the user resolves it) and redraws the marks in both boxes.
+function refreshConflict(st) {
+  const mine = st.ta.value;
+  const theirs = st.initial;
+  const m = merge3(st.cfBase, mine, theirs);
+  st.compareMerge = m;
+  const cl = conflictLines(m.hunks);
+  const mineRanges = { lines: [], words: [] };
+  const theirsRanges = { lines: [], words: [] };
+  for (const c of cl) {
+    const mb = c.mineText.join('\n'), tb = c.theirsText.join('\n');
+    const m0 = lineOffset(mine, c.mine[0]), t0 = lineOffset(theirs, c.theirs[0]);
+    if (c.mineText.length) mineRanges.lines.push([m0, m0 + mb.length]);
+    if (c.theirsText.length) theirsRanges.lines.push([t0, t0 + tb.length]);
+    for (const [s, e] of wordChanges(tb, mb).added) mineRanges.words.push([m0 + s, m0 + e]);
+    for (const [s, e] of wordChanges(mb, tb).added) theirsRanges.words.push([t0 + s, t0 + e]);
+  }
+  st.compareLabel.textContent = cl.length
+    ? `Version now in the file (for example Claude’s edit) — ${cl.length} conflicting part${cl.length > 1 ? 's' : ''} marked`
+    : 'Version now in the file — no conflicting lines left';
+  // The edit box's text must line up with merge3's view of it.
+  if (resolveMine(m.hunks) !== mine) { clearMarks(st); } else {
+    clearMarks(st);
+    paint(st.hlLayer, mine, mineRanges, 'mine');
+    st.hlLayer.append('\n');
+    syncLayer(st);
+    st.hlLayer.hidden = !cl.length;
+  }
+  st.compareText.textContent = '';
+  paint(st.compareText, theirs, theirsRanges, 'theirs');
+}
+
+// paint appends text to box with conflict lines and differing words wrapped
+// in spans (classes pp-cf-line / pp-cf-word plus pp-cf-<side>).
+function paint(box, text, { lines, words }, side) {
+  const cuts = new Set([0, text.length]);
+  for (const [s, e] of [...lines, ...words]) { cuts.add(s); cuts.add(e); }
+  const pts = [...cuts].filter((p) => p >= 0 && p <= text.length).sort((a, b) => a - b);
+  const inAny = (rs, a, b) => rs.some(([s, e]) => a >= s && b <= e);
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [a, b] = [pts[i], pts[i + 1]];
+    const seg = text.slice(a, b);
+    const line = inAny(lines, a, b), word = inAny(words, a, b);
+    if (!line && !word) { box.append(seg); continue; }
+    box.append(el('span', `pp-cf-${side}${line ? ' pp-cf-line' : ''}${word ? ' pp-cf-word' : ''}`, seg));
+  }
+}
+
+function lineOffset(text, line) {
+  let off = 0;
+  for (let i = 0; i < line; i++) {
+    const j = text.indexOf('\n', off);
+    if (j < 0) return text.length;
+    off = j + 1;
+  }
+  return off;
+}
+
+// layoutConflict gives the edit box and the compare panel half of the popup
+// each (growing the popup if needed); the preview stays below, by scrolling.
+function layoutConflict(st) {
+  if (st.compareBox.hidden) return;
+  const root = st.root;
+  if (!root.style.height) {
+    st.autoHeight = true;
+    root.style.height = `${Math.round(Math.min(innerHeight - 16, Math.max(root.offsetHeight, innerHeight * 0.85)))}px`;
+    const top = root.offsetTop;
+    if (top + root.offsetHeight > innerHeight - 8) root.style.top = `${Math.max(8, innerHeight - 8 - root.offsetHeight)}px`;
+  }
+  const body = st.body;
+  const gap = 4;
+  const fixed = st.before.offsetHeight + st.after.offsetHeight + st.compareLabel.offsetHeight
+    + st.cmpActions.offsetHeight + 5 * gap + 14;
+  const half = Math.max(70, Math.floor((body.clientHeight - fixed) / 2));
+  st.taWrap.style.flex = 'none';
+  st.taWrap.style.height = `${half}px`;
+  st.compareText.style.height = `${half}px`;
+  st.compareText.style.maxHeight = 'none';
+  syncLayer(st);
 }
 
 function hideCompare(st) {
   st.compareBox.hidden = true;
   st.compareMerge = null;
+  st.root.classList.remove('pp-conflict-mode');
+  st.taWrap.style.flex = '';
+  st.taWrap.style.height = '';
+  st.compareText.style.height = '';
+  st.compareText.style.maxHeight = '';
+  if (st.autoHeight) { st.root.style.height = ''; st.autoHeight = false; }
+  clearMarks(st);
 }
 
 function renderPreview(st) {
+  if (st.previewOpen === false) return; // collapsed: rendered on expand
   st.preview.innerHTML = latexToHTML(st.ta.value); // escaped by latexToHTML
   if (window.renderMathInElement) {
     try {
@@ -571,19 +668,19 @@ async function open(target) {
   st.compareBox.hidden = true;
   st.compareText = el('div', 'pp-cmp-text');
   const cmpActions = el('div', 'pp-cmp-actions');
+  st.cmpActions = cmpActions;
   const keepBtn = el('button', '', 'Keep mine');
-  keepBtn.title = 'Keep your text; Apply then replaces the file’s change';
+  keepBtn.title = 'Keep your text where it clashes (the file’s other changes stay merged in)';
   const takeBtn = el('button', '', 'Take file’s');
   takeBtn.title = 'Drop your edits and use the version in the file';
   const combineBtn = el('button', '', 'Combine');
   combineBtn.title = 'Put both versions in the edit box, marked with % comment lines, to tidy up';
   cmpActions.append(keepBtn, takeBtn, combineBtn);
-  st.compareBox.append(
-    el('div', 'pp-label', 'Version now in the file (for example Claude’s edit) — changed lines marked'),
-    st.compareText, cmpActions);
+  st.compareLabel = el('div', 'pp-label', '');
+  st.compareBox.append(st.compareLabel, st.compareText, cmpActions);
   keepBtn.addEventListener('click', () => {
     hideCompare(st);
-    setMsg(st, 'Keeping your version. Apply to save it; it replaces the file’s change.');
+    setMsg(st, 'Keeping your version of the conflicting lines. Apply to save.');
     st.ta.focus();
   });
   takeBtn.addEventListener('click', () => {
@@ -612,9 +709,31 @@ async function open(target) {
   st.saveBtn.disabled = true;
   actions.append(cancelBtn, st.saveBtn);
 
+  // Preview header: click to collapse / expand (remembered).
+  const pvToggle = el('div', 'pp-pv-toggle');
+  const pvLabel = el('span', 'grow');
+  const pvSign = el('span', 'pp-pv-sign');
+  pvToggle.append(pvLabel, pvSign);
+  const setPreviewOpen = (open) => {
+    st.previewOpen = open;
+    pvLabel.textContent = open ? 'Preview (approximate)' : 'Show Preview';
+    pvSign.textContent = open ? '−' : '+';
+    pvToggle.title = open ? 'Hide the preview' : 'Show the preview';
+    st.preview.hidden = !open;
+    if (open) renderPreview(st);
+  };
+  pvToggle.addEventListener('click', () => {
+    setPreviewOpen(!st.previewOpen);
+    setPref('preview', st.previewOpen ? '1' : '0');
+    layoutConflict(st);
+  });
+  setPreviewOpen(getPref('preview') !== '0');
+
   const body = el('div', 'pp-body');
+  st.body = body;
+  st.taWrap = taWrap;
   body.append(st.before, taWrap, st.after, st.compareBox, st.conflictBox, st.mineBox,
-    el('div', 'pp-label', 'Preview (approximate)'), st.preview, st.msg);
+    pvToggle, st.preview, st.msg);
   const grip = el('div', 'pp-grip');
   grip.title = 'Drag to resize';
   root.append(head, body, actions, grip);
@@ -637,6 +756,8 @@ async function open(target) {
   }, (s, dx, dy) => {
     root.style.width = `${Math.max(320, Math.min(s.w + dx, innerWidth - s.left - 8))}px`;
     root.style.height = `${Math.max(220, Math.min(s.h + dy, innerHeight - s.top - 8))}px`;
+    st.autoHeight = false;
+    layoutConflict(st);
   }, () => setWidth(Math.round(root.offsetWidth)));
 
   let timer = 0;
@@ -644,7 +765,11 @@ async function open(target) {
     if (!st.hlLayer.hidden) clearMarks(st); // offsets no longer match
     updateButton(st);
     if (timer) return;
-    timer = setTimeout(() => { timer = 0; renderPreview(st); }, 150);
+    timer = setTimeout(() => {
+      timer = 0;
+      renderPreview(st);
+      if (!st.compareBox.hidden) refreshConflict(st);
+    }, 150);
   });
   // Cancel / Esc close the popup; edits not yet applied are dropped with it.
   cancelBtn.addEventListener('click', close);

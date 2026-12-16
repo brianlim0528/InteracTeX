@@ -222,3 +222,25 @@ body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fi
   content: ''; position: absolute; left: -1px; top: -.15em; width: 3px; height: 1.35em;
   background: #d93025; border-radius: 1px;
 }
+
+/* collapsible preview header */
+.pp-pv-toggle {
+  display: flex; align-items: center; gap: 6px; flex: none; cursor: pointer; user-select: none;
+  color: #888; font-size: 11px; margin-top: 4px; padding: 1px 5px; border-radius: 3px;
+}
+.pp-pv-toggle:hover { background: #eef3fc; color: #555; }
+.pp-pv-sign { font-size: 14px; line-height: 1; width: 1em; text-align: center; color: #7a8bb0; }
+.pp-pv-toggle:hover .pp-pv-sign { color: #2f6fdb; }
+.pp-preview[hidden] { display: none; }
+
+/* conflicts, git style: yours red, the file's green; differing words darker */
+.pp-hl .pp-cf-mine, .pp-cmp-text .pp-cf-mine { color: transparent; }
+.pp-cf-mine.pp-cf-line { background: #ffe3e3; }
+.pp-cf-mine.pp-cf-word { background: #ffb3b3; border-radius: 2px; }
+.pp-cf-theirs.pp-cf-line { background: #dcf5df; }
+.pp-cf-theirs.pp-cf-word { background: #9fe0a8; border-radius: 2px; }
+.pp-cf-line, .pp-cf-word { box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.popup.pp-conflict-mode .pp-cmp-text { max-height: none; }
+.pp-pv-toggle .grow { flex: 1; }
+/* in conflict mode nothing in the body shrinks: the body scrolls instead */
+.popup.pp-conflict-mode .pp-body > * { flex-shrink: 0; }

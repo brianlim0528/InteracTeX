@@ -28,10 +28,14 @@ beside the chat.
   yellow in the edit box and a red bar shows where words were removed (hover
   the box to see them); the marks fade after a few seconds. With nothing
   unapplied it simply shows the new text. With unapplied edits, changes to
-  other lines are merged into your text; if both of you changed the same
-  line, a panel shows the file's version with **Keep mine**, **Take file's**
-  or **Combine** (both versions in the box between `% <<<<<<<` and
-  `% >>>>>>>` comment lines, to tidy up).
+  other lines are merged into your text. Where both of you changed the same
+  line it works like a git conflict: the file's version opens next to yours
+  (each about half the editor; scroll down for the preview), the clashing
+  lines are tinted in both (yours red, the file's green, differing words
+  darker) and update as you edit. Settle it by editing, or with **Keep mine**,
+  **Take file's** or **Combine** (both versions between `% <<<<<<<` and
+  `% >>>>>>>` comment lines). Click the "Preview" line to collapse or show
+  the preview.
 - **PDF ⇄ TeX.** The PDF / TeX switch in the toolbar swaps the PDF for an editor
   of the .tex source (any file of the project, from the file menu) and back,
   keeping your place: the source opens at the line in the middle of the PDF

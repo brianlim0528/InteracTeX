@@ -40,11 +40,13 @@ export function merge3(base, mine, theirs) {
   const mx = match(b, x), my = match(b, y);
   const hunks = [];
   let clean = true;
-  const push = (lines) => {
-    if (!lines.length) return;
+  // ok hunks also count the lines of theirs they stand for (y), so a
+  // conflict can be found in theirs too (see conflictLines).
+  const push = (lines, y) => {
+    if (!lines.length && !y) return;
     const last = hunks[hunks.length - 1];
-    if (last && last.ok) last.ok.push(...lines);
-    else hunks.push({ ok: [...lines] });
+    if (last && last.ok) { last.ok.push(...lines); last.y += y; }
+    else hunks.push({ ok: [...lines], y });
   };
   let i = 0, j = 0, k = 0;
   for (;;) {
@@ -54,19 +56,19 @@ export function merge3(base, mine, theirs) {
     const js = s < b.length ? mx[s] : x.length;
     const ks = s < b.length ? my[s] : y.length;
     const cb = b.slice(i, s), cx = x.slice(j, js), cy = y.slice(k, ks);
-    if (same(cx, cb)) push(cy);
-    else if (same(cy, cb) || same(cx, cy)) push(cx);
+    if (same(cx, cb)) push(cy, cy.length);
+    else if (same(cy, cb) || same(cx, cy)) push(cx, cy.length);
     else if (cx.length === cb.length && cy.length === cb.length) {
       // Both changed this stretch but kept its line count (often edits on
       // neighbouring lines): settle it line by line.
       for (let q = 0; q < cb.length; q++) {
-        if (cx[q] === cb[q] || cx[q] === cy[q]) push([cy[q]]);
-        else if (cy[q] === cb[q]) push([cx[q]]);
+        if (cx[q] === cb[q] || cx[q] === cy[q]) push([cy[q]], 1);
+        else if (cy[q] === cb[q]) push([cx[q]], 1);
         else { hunks.push({ mine: [cx[q]], theirs: [cy[q]] }); clean = false; }
       }
     } else { hunks.push({ mine: cx, theirs: cy }); clean = false; }
     if (s >= b.length) break;
-    push([b[s]]);
+    push([b[s]], 1);
     i = s + 1; j = js + 1; k = ks + 1;
   }
   return { clean, hunks };
@@ -125,4 +127,26 @@ export function wordChanges(before, after) {
     added: addedChars,
     removed: removed.filter((r) => !addedChars.some(([s, e]) => r.at >= s && r.at <= e)),
   };
+}
+
+// resolve joins merge3 hunks taking "mine" for every conflict: the clean
+// parts of theirs merged in, the clashing parts left as the user wrote them.
+export function resolveMine(hunks) {
+  const out = [];
+  for (const h of hunks) out.push(...(h.ok || h.mine));
+  return out.join('\n');
+}
+
+// conflictLines locates each conflict of merge3 hunks: its lines in the
+// mine-resolved text (resolveMine) and in theirs, as 0-based [from, to).
+export function conflictLines(hunks) {
+  const out = [];
+  let r = 0, t = 0;
+  for (const h of hunks) {
+    if (h.ok) { r += h.ok.length; t += h.y; continue; }
+    out.push({ mine: [r, r + h.mine.length], theirs: [t, t + h.theirs.length], mineText: h.mine, theirsText: h.theirs });
+    r += h.mine.length;
+    t += h.theirs.length;
+  }
+  return out;
 }
