@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,8 +42,9 @@ type Bridge struct {
 const MaxSamples = 8
 
 // mergeGap is the largest vertical gap (points) between boxes on one page
-// that are still shown as one highlight.
-const mergeGap = 40
+// that are still shown as one highlight: consecutive text lines touch, but a
+// paragraph line and a display equation below it stay separate.
+const mergeGap = 4
 
 // ErrNotFound means synctex had no answer for the position.
 var ErrNotFound = errors.New("synctex: no matching source")
@@ -68,7 +71,7 @@ func (b Bridge) Forward(ctx context.Context, p project.Project, pdf, relFile str
 	}
 	var all []Box
 	var firstErr error
-	lns := sample(lines)
+	lns, sampled := sample(contentLines(abs, lines))
 	for _, n := range lns {
 		out, err := b.run(ctx, p.Root, "view", "-i", fmt.Sprintf("%d:0:%s", n, abs), "-o", pdf)
 		if err != nil && len(out) == 0 {
@@ -88,34 +91,29 @@ func (b Bridge) Forward(ctx context.Context, p project.Project, pdf, relFile str
 	// Sampled lines of one contiguous range are too far apart to merge by
 	// gap, so a sampled range becomes one box per page.
 	gap := float64(mergeGap)
-	if len(lns) < lines.End-lines.Start+1 {
+	if sampled {
 		gap = math.Inf(1)
 	}
 	return merge(all, gap), nil
 }
 
-// Samples is the number of synctex invocations Forward makes for r.
-func Samples(r edit.LineRange) int { return len(sample(r)) }
+// Samples is an upper bound on the synctex invocations Forward makes for r.
+func Samples(r edit.LineRange) int {
+	return min(max(r.End, r.Start)-r.Start+1, MaxSamples)
+}
 
-// sample returns the lines of r, at most MaxSamples of them, evenly spread and
-// always including both ends.
-func sample(r edit.LineRange) []int {
-	if r.End < r.Start {
-		r.End = r.Start
-	}
-	n := r.End - r.Start + 1
+// sample returns at most MaxSamples of lines, evenly spread and always
+// including both ends, and whether it had to drop any.
+func sample(lines []int) (out []int, sampled bool) {
+	n := len(lines)
 	if n <= MaxSamples {
-		out := make([]int, n)
-		for i := range out {
-			out[i] = r.Start + i
-		}
-		return out
+		return lines, false
 	}
-	out := make([]int, MaxSamples)
+	out = make([]int, MaxSamples)
 	for i := range out {
-		out[i] = r.Start + i*(n-1)/(MaxSamples-1)
+		out[i] = lines[i*(n-1)/(MaxSamples-1)]
 	}
-	return out
+	return out, true
 }
 
 // merge unions boxes on the same page whose vertical extents overlap or are
@@ -239,4 +237,33 @@ func parseEdit(out []byte) (input string, line int) {
 		}
 	}
 	return input, line
+}
+
+// markupOnly matches a source line holding nothing but math or environment
+// delimiters (or a label/comment). SyncTeX maps such lines to the paragraph
+// next to them, so they make highlights too big.
+var markupOnly = regexp.MustCompile(`^\s*(\\\[|\\\]|\$\$|\\begin\{[^}]*\}(\[[^\]]*\])?|\\end\{[^}]*\}|\\label\{[^}]*\})?\s*(%.*)?$`)
+
+// contentLines narrows r to the lines worth mapping: when r holds any line
+// with real content, markup-only and blank lines are dropped.
+func contentLines(abs string, r edit.LineRange) []int {
+	all := make([]int, 0, r.End-r.Start+1)
+	for n := r.Start; n <= max(r.End, r.Start); n++ {
+		all = append(all, n)
+	}
+	b, err := os.ReadFile(abs)
+	if err != nil {
+		return all
+	}
+	src, _ := edit.SplitLines(b)
+	var keep []int
+	for _, n := range all {
+		if n-1 >= len(src) || !markupOnly.MatchString(src[n-1]) {
+			keep = append(keep, n)
+		}
+	}
+	if len(keep) == 0 {
+		return all
+	}
+	return keep
 }

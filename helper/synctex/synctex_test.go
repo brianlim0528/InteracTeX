@@ -187,3 +187,50 @@ func TestForwardOutside(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+// TestForwardSkipsMarkupLines: a line that is only math or environment
+// markup (\[, \], \begin{..}, \end{..}) maps to the neighbouring paragraph
+// in SyncTeX, so it is not sampled when the range has real content.
+func TestForwardSkipsMarkupLines(t *testing.T) {
+	p := testProject(t)
+	src := "Some text.\n\\[\n  a = b\n\\]\n\\begin{equation*}\n\\end{equation*}\n"
+	os.WriteFile(filepath.Join(p.Root, "main.tex"), []byte(src), 0o644)
+	var lines []string
+	b := Bridge{Run: func(ctx context.Context, argv []string, dir string) ([]byte, error) {
+		lines = append(lines, strings.SplitN(argv[3], ":", 2)[0])
+		return []byte("Page:1\nh:72\nv:110\nW:100\nH:10\n"), nil
+	}}
+	if _, err := b.Forward(context.Background(), p, "main.pdf", "main.tex", edit.LineRange{Start: 2, End: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(lines, ",") != "3" {
+		t.Fatalf("sampled lines %v, want only 3", lines)
+	}
+	// A range of markup only still gets a highlight.
+	lines = nil
+	if _, err := b.Forward(context.Background(), p, "main.pdf", "main.tex", edit.LineRange{Start: 5, End: 6}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(lines, ",") != "5,6" {
+		t.Fatalf("markup-only range sampled %v, want 5,6", lines)
+	}
+}
+
+// TestForwardKeepsParagraphAndDisplayApart: a paragraph line and a display
+// equation below it (about 11pt apart) stay two boxes, not one wide one.
+func TestForwardKeepsParagraphAndDisplayApart(t *testing.T) {
+	p := testProject(t)
+	b := Bridge{Run: func(ctx context.Context, argv []string, dir string) ([]byte, error) {
+		if strings.HasPrefix(argv[3], "1:") {
+			return []byte("Page:1\nh:133\nv:237.8\nW:343\nH:10.7\n"), nil
+		}
+		return []byte("Page:1\nh:277\nv:277.8\nW:55.7\nH:29.1\n"), nil
+	}}
+	boxes, err := b.Forward(context.Background(), p, "main.pdf", "main.tex", edit.LineRange{Start: 1, End: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(boxes) != 2 {
+		t.Fatalf("want 2 boxes, got %+v", boxes)
+	}
+}
