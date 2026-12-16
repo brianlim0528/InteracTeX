@@ -78,19 +78,44 @@ function place(root, target) {
   root.style.top = `${Math.max(m, Math.min(top, innerHeight - h - m))}px`;
 }
 
+function setLoc(st) {
+  const b = st.data.block;
+  st.loc.textContent = st.gone
+    ? `${st.data.file}:${b.start} (deleted)`
+    : `${st.data.file}:${b.start === b.end ? b.start : `${b.start}–${b.end}`}`;
+}
+
+// The edit box is a buffer: nothing reaches the file until Apply. The
+// button shows "Apply" while there are unapplied edits, "✓ Applied" (green)
+// once the latest edit is in the file, and a disabled "Apply" before any.
+function dirty(st) {
+  return !!st.data && !st.ta.hidden && st.ta.value !== st.initial;
+}
+function updateButton(st) {
+  const applied = st.applied && !dirty(st);
+  st.saveBtn.textContent = applied ? '✓ Applied' : 'Apply';
+  st.saveBtn.classList.toggle('applied', applied);
+  st.saveBtn.disabled = !st.data || st.busy || st.conflict || (!applied && !dirty(st));
+  st.saveBtn.title = applied ? 'Applied to the file. Click to close.' : 'Apply to the file and close (Ctrl+Enter applies and stays open)';
+}
+
 function showBlock(st, data) {
   st.data = data;
+  st.applied = false;
+  st.gone = false;
+  st.ta.readOnly = false;
   const b = data.block;
   st.bom = b.start === 1 && b.text.startsWith(BOM);
   const text = st.bom ? b.text.slice(1) : b.text;
-  st.loc.textContent = `${data.file}:${b.start === b.end ? b.start : `${b.start}–${b.end}`}`;
-  st.before.textContent = data.before.join('\n');
+  setLoc(st);
+  st.beforeText.textContent = data.before.join('\n');
   st.before.hidden = data.before.length === 0;
-  st.after.textContent = data.after.join('\n');
+  st.afterText.textContent = data.after.join('\n');
   st.after.hidden = data.after.length === 0;
   st.ta.value = text;
   st.initial = text;
   st.ta.rows = Math.min(18, Math.max(3, text.split('\n').length + 1));
+  updateButton(st);
   // Caret at the start of the clicked line.
   const lines = text.split('\n');
   let off = 0;
@@ -118,35 +143,94 @@ function setMsg(st, text, kind) {
   st.msg.className = `pp-msg${kind ? ` pp-${kind}` : ''}`;
 }
 
-async function save(st) {
-  if (!st.data || st.busy || st.conflict) return; // no block loaded yet
+// apply writes the buffer to the file. With andClose (the button) the popup
+// closes afterwards; Ctrl+Enter keeps it open for more edits. Returns true
+// when the file holds the buffer's text.
+async function apply(st, andClose) {
+  if (!st.data || st.busy || st.conflict) return false; // no block loaded yet
+  if (!dirty(st)) {
+    if (andClose && st.applied) close();
+    return st.applied;
+  }
   st.busy = true;
-  st.saveBtn.disabled = true;
-  setMsg(st, 'Saving…');
+  updateButton(st);
+  setMsg(st, 'Applying…');
   const b = st.data.block;
-  let text = st.ta.value;
+  const value = st.ta.value;
+  let text = value;
   if (st.bom && !text.startsWith(BOM)) text = BOM + text; // keep the file's BOM
+  let ok = false;
   try {
     const r = await postJSON('/save', { file: st.data.file, start: b.start, end: b.end, original: b.text, text });
-    if (current !== st) return;
+    if (current !== st) return false;
     if (r.status === 204) {
-      close();
-      return;
-    }
-    if (r.status === 409) {
+      ok = true;
+      // The file now holds what the server wrote (one trailing newline is
+      // dropped; empty text deletes the lines): that is the new original.
+      const written = text.replace(/\r?\n$/, '');
+      st.initial = value.replace(/\r?\n$/, '');
+      if (st.ta.value === value) st.ta.value = st.initial;
+      st.applied = true;
+      if (written === '' || written === BOM) {
+        st.gone = true; // block deleted: nothing left to edit here
+        st.ta.readOnly = true;
+        st.data.block = { start: b.start, end: b.start, text: '' };
+        setMsg(st, 'Deleted. Use ▲ / ▼ to move on, or Esc to close.');
+      } else {
+        st.data.block = { start: b.start, end: b.start + written.split('\n').length - 1, text: written };
+        setMsg(st, '');
+      }
+      setLoc(st);
+      if (andClose) close();
+    } else if (r.status === 409) {
       st.conflict = true;
       st.conflictBox.hidden = false;
       setMsg(st, '');
     } else if (r.status === 503) {
-      setMsg(st, 'File busy (another program has it open). Try Save again.', 'warn');
+      setMsg(st, 'File busy (another program has it open). Try Apply again.', 'warn');
     } else {
-      setMsg(st, `Could not save: ${(r.data && r.data.error) || `HTTP ${r.status}`}`, 'err');
+      setMsg(st, `Could not apply: ${(r.data && r.data.error) || `HTTP ${r.status}`}`, 'err');
     }
   } catch (e) {
-    setMsg(st, `Could not save: ${e.message}`, 'err');
+    setMsg(st, `Could not apply: ${e.message}`, 'err');
   } finally {
     st.busy = false;
-    st.saveBtn.disabled = st.conflict;
+    if (current === st) updateButton(st);
+  }
+  return ok;
+}
+
+// step moves the popup to the previous (dir -1) or next (dir 1) block. It
+// refuses while there are unapplied edits and points at Ctrl+Enter instead.
+async function step(st, dir) {
+  if (!st.data || st.busy) return;
+  if (dirty(st)) {
+    st.hintApply.classList.remove('flash');
+    void st.hintApply.offsetWidth; // restart the animation
+    st.hintApply.classList.add('flash');
+    return;
+  }
+  const b = st.data.block;
+  const ctx = dir < 0 ? st.data.before : st.data.after;
+  // Skip blank context lines so ▲/▼ lands on text, not on the gap.
+  let k = 0;
+  while (k < ctx.length && ctx[dir < 0 ? ctx.length - 1 - k : k].trim() === '') k++;
+  let line;
+  if (dir < 0) line = b.start - 1 - k;
+  else line = (st.gone ? b.start : b.end + 1) + k;
+  if (line < 1) return;
+  setMsg(st, '');
+  try {
+    const data = await lookup({ kind: 'line', file: st.data.file, line });
+    if (current !== st) return;
+    st.conflict = false;
+    st.conflictBox.hidden = true;
+    st.mineBox.hidden = true;
+    st.target = { kind: 'line', file: st.data.file, line };
+    showBlock(st, data);
+    st.ta.focus();
+  } catch (e) {
+    setMsg(st, e.message, 'err');
   }
 }
 
@@ -161,7 +245,7 @@ async function reload(st) {
     st.mineBox.hidden = false;
     st.conflict = false;
     st.conflictBox.hidden = true;
-    st.saveBtn.disabled = false;
+    updateButton(st);
     setMsg(st, 'Reloaded. Your text is kept below to copy from.');
     if (!st.moved) place(st.root, st.target);
   } catch (e) {
@@ -194,25 +278,44 @@ function dragging(el, ok, begin, move, end) {
 }
 
 async function open(target) {
-  if (current && current.ta.value !== current.initial && !current.conflict) {
-    current.ta.focus(); // don't throw away unsaved typing
+  if (current && dirty(current) && !current.conflict) {
+    current.ta.focus(); // don't throw away unapplied typing by accident
+    current.hintApply.classList.remove('flash');
+    void current.hintApply.offsetWidth;
+    current.hintApply.classList.add('flash');
     return;
   }
   close();
   const root = el('div', 'popup');
   const saved = getWidth();
   if (saved >= 320) root.style.width = `${Math.min(saved, innerWidth - 16)}px`;
-  const st = { root, target, busy: false, conflict: false, initial: '', moved: false };
+  const st = { root, target, busy: false, conflict: false, initial: '', moved: false, applied: false };
   current = st;
 
   const head = el('div', 'pp-head');
   head.title = 'Drag to move';
   st.loc = el('span', 'pp-loc', '…');
-  head.append(st.loc, el('span', 'grow'), el('span', 'pp-hint', 'Ctrl+Enter save · Esc cancel'));
-  st.before = el('pre', 'pp-ctx');
+  const hint = el('span', 'pp-hint');
+  st.hintApply = el('span', 'pp-hint-apply', 'Ctrl+Enter apply');
+  st.hintApply.addEventListener('animationend', () => st.hintApply.classList.remove('flash'));
+  hint.append(st.hintApply, ' · Esc close');
+  head.append(st.loc, el('span', 'grow'), hint);
+  // The grey lines around the block are clickable: ▲ / ▼ moves the editor
+  // to the previous / next block (only once the current edits are applied).
+  const ctxLine = (arrow, title) => {
+    const box = el('div', `pp-ctx pp-nav ${arrow === '▲' ? 'pp-prev' : 'pp-next'}`);
+    box.title = title;
+    box.append(el('span', 'pp-arrow', arrow));
+    const text = el('pre', 'pp-ctx-text');
+    box.append(text);
+    return [box, text];
+  };
+  [st.before, st.beforeText] = ctxLine('▲', 'Go to the previous paragraph');
   st.ta = el('textarea', 'pp-text');
   st.ta.spellcheck = false;
-  st.after = el('pre', 'pp-ctx');
+  [st.after, st.afterText] = ctxLine('▼', 'Go to the next paragraph');
+  st.before.addEventListener('click', () => step(st, -1));
+  st.after.addEventListener('click', () => step(st, 1));
 
   st.conflictBox = el('div', 'pp-conflict');
   st.conflictBox.hidden = true;
@@ -230,7 +333,8 @@ async function open(target) {
   st.msg = el('div', 'pp-msg');
   const actions = el('div', 'pp-actions');
   const cancelBtn = el('button', '', 'Cancel');
-  st.saveBtn = el('button', 'primary', 'Save');
+  st.saveBtn = el('button', 'primary', 'Apply');
+  st.saveBtn.disabled = true;
   actions.append(cancelBtn, st.saveBtn);
 
   const body = el('div', 'pp-body');
@@ -262,16 +366,18 @@ async function open(target) {
 
   let timer = 0;
   st.ta.addEventListener('input', () => {
+    updateButton(st);
     if (timer) return;
     timer = setTimeout(() => { timer = 0; renderPreview(st); }, 150);
   });
+  // Cancel / Esc close the popup; edits not yet applied are dropped with it.
   cancelBtn.addEventListener('click', close);
-  st.saveBtn.addEventListener('click', () => save(st));
+  st.saveBtn.addEventListener('click', () => apply(st, true));
   reloadBtn.addEventListener('click', () => reload(st));
   st.onKey = (e) => {
     if (current !== st) return;
     if (e.key === 'Escape') { e.preventDefault(); close(); }
-    else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(st); }
+    else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); apply(st, false); }
   };
   document.addEventListener('keydown', st.onKey, true);
 

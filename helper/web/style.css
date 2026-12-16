@@ -123,3 +123,24 @@ button, select { font: inherit; }
 }
 .pp-grip:hover { background-color: #e6eefc; }
 body.pp-dragging, body.pp-dragging * { user-select: none !important; }
+
+/* ▲ / ▼ context lines: click to move to the previous / next block */
+.pp-nav { display: flex; gap: 6px; align-items: flex-start; cursor: pointer; border-radius: 3px; padding: 1px 5px; }
+.pp-nav[hidden] { display: none; }
+.pp-nav:hover { background: #eef3fc; color: #555; }
+.pp-arrow { flex: none; font-size: 10px; line-height: 1.8; color: #7a8bb0; }
+.pp-nav:hover .pp-arrow { color: #2f6fdb; }
+.pp-ctx-text { margin: 0; flex: 1; font: inherit; white-space: pre-wrap; word-break: break-word; }
+
+/* Apply button: blue "Apply" while edits are pending, green "✓ Applied" once
+   the latest edit is in the file */
+.pp-actions .primary.applied { background: #2e9d4f; border-color: #237a3d; }
+.pp-hint-apply { transition: color .2s; }
+.pp-hint-apply.flash { animation: pp-flash 1.6s ease-out; }
+@keyframes pp-flash {
+  0%, 70% { color: #2f6fdb; font-weight: 700; }
+  100% { color: inherit; font-weight: normal; }
+}
+/* keep each arrow at the outer edge, next to the neighbouring text */
+.pp-nav.pp-next { align-items: flex-end; }
+.pp-nav.pp-prev { align-items: flex-start; }

@@ -12,14 +12,17 @@ beside the chat.
   edits. The toolbar's "N changes ‹ ›" jumps between them.
 - **Select and copy.** Drag over the PDF to select text and copy it, as in any
   PDF viewer.
-- **Double-click to edit.** Double-click any spot in the PDF and a small editor opens right
+- **Double-click to edit.** Double-click any spot in the PDF and a small editor opens
   there with the LaTeX for that paragraph or environment, plus an approximate
   preview that reads like the PDF (paragraphs, headings, bold/italic, lists, and
-  KaTeX for math). Save writes it back to the source file. Drag the popup's top
-  bar to move it, and its
-  bottom-right corner to resize it; texview remembers the width.
-  If the file changed meanwhile, nothing is overwritten: the popup says so and
-  lets you reload that part.
+  KaTeX for math). Edits stay in the editor until you apply them: **Apply**
+  writes them to the file and closes; **Ctrl+Enter** writes them and keeps the
+  editor open (the button turns green, "✓ Applied"). **Cancel** or **Esc**
+  closes and drops anything not yet applied. Click the grey ▲ / ▼ lines above
+  and below to move to the previous / next paragraph (apply first). Drag the
+  top bar to move the editor and its bottom-right corner to resize it; texview
+  remembers the width. If the file changed meanwhile, nothing is overwritten:
+  the editor says so and lets you reload that part.
 - **Errors stay visible.** A failed build shows a red bar with the problems
   (click one to edit that line) and keeps the last good PDF on screen.
 
