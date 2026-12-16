@@ -375,7 +375,7 @@ function refreshConflict(st) {
   st.compareText.classList.remove('pp-cf-pulse');
   const mine = st.ta.value;
   const theirs = st.initial;
-  const m = openConflicts(st.cfBase, mine, theirs);
+  const m = openConflicts(mine, theirs);
   st.compareMerge = m;
   const cl = conflictLines(m.hunks);
   const mineRanges = { lines: [], words: [] };

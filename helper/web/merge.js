@@ -152,15 +152,14 @@ export function conflictLines(hunks) {
 }
 
 // openConflicts compares the edit box (mine) with the file (theirs) while a
-// conflict is being settled, using base (the text both started from) to tell
-// whose change each difference is. A difference is still open when the file
-// changed something there that the edit box does not have: a clash, or a
-// file change the user put back to the old text. Differences that are only
-// the user's own edits are not. Returns hunks shaped like merge3's (ok hunks
-// carry y, their line count in theirs), so conflictLines and text work.
-export function openConflicts(base, mine, theirs) {
-  const b = base.split('\n'), x = mine.split('\n'), y = theirs.split('\n');
-  const xy = match(x, y), xb = match(x, b), yb = match(y, b), by = match(b, y);
+// conflict is being settled: every place where they differ is open, whoever
+// made the difference (a clash, a file change the user put back, or a line
+// the user added or changed meanwhile), so the panel always shows exactly
+// what Apply would change in the file. Returns hunks shaped like merge3's
+// (ok hunks carry y, their line count in theirs), for conflictLines and text.
+export function openConflicts(mine, theirs) {
+  const x = mine.split('\n'), y = theirs.split('\n');
+  const xy = match(x, y);
   const hunks = [];
   const ok = (lines, n) => {
     const last = hunks[hunks.length - 1];
@@ -174,10 +173,7 @@ export function openConflicts(base, mine, theirs) {
     const j1 = i < x.length ? xy[i] : y.length;
     const cx = x.slice(i0, i), cy = y.slice(j0, j1);
     j = j1;
-    const fileChanged = cy.some((_, q) => yb[j0 + q] < 0)
-      || cx.some((_, q) => xb[i0 + q] >= 0 && by[xb[i0 + q]] < 0);
-    if (fileChanged) hunks.push({ mine: cx, theirs: cy });
-    else ok(cx, cy.length);
+    hunks.push({ mine: cx, theirs: cy });
   }
   return { clean: !hunks.some((h) => !h.ok), hunks };
 }

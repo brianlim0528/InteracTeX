@@ -32,7 +32,9 @@ beside the chat.
   line it works like a git conflict: the file's version opens next to yours
   (each about half the editor; scroll down for the preview), the clashing
   lines are tinted in both (yours red, the file's green, differing words
-  darker) and update as you edit. If the file changes again meanwhile, its
+  darker) and update as you edit: while the panel is open, every
+  difference between your text and the file is marked, including lines you
+  add or change meanwhile. If the file changes again meanwhile, its
   version is replaced at once, the conflicts are recomputed against your
   text and everything flashes again. Settle it by editing, or with **Keep mine**,
   **Take file's** or **Combine** (both versions between `% <<<<<<<` and
