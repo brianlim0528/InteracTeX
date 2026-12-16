@@ -233,7 +233,10 @@ func (s *Session) setState(state string) {
 // debounced 300 ms; only one build runs at a time and changes during a
 // build queue exactly one more.
 func (s *Session) Run(ctx context.Context) {
-	if dir, err := os.MkdirTemp("", "interactex-*"); err == nil {
+	sweepStale(os.TempDir())
+	// The folder name carries the process id, so a later helper can tell a
+	// folder left by one that was killed (its deferred cleanup never ran).
+	if dir, err := os.MkdirTemp("", fmt.Sprintf("interactex-%d-*", os.Getpid())); err == nil {
 		s.keptDir = dir
 		defer os.RemoveAll(dir)
 	}
@@ -451,6 +454,13 @@ func (s *Session) build(ctx context.Context) {
 	s.version = next
 	s.pdfPath, s.pdfData = pdfPath, data
 	old := s.snap
+	// Unchanged files share the previous snapshot's lines, so the kept
+	// versions cost memory only for what changed.
+	for rel, lines := range cur {
+		if o, ok := old[rel]; ok && slices.Equal(o, lines) {
+			cur[rel] = o
+		}
+	}
 	s.snap = cur
 	v := s.version
 	if s.snaps == nil {
