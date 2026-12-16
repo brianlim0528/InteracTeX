@@ -410,6 +410,7 @@ function renderProblems(b) {
     if (p.file && p.line) {
       li.className = 'link';
       li.title = 'Edit this spot';
+      li.insertAdjacentHTML('beforeend', '<span class="go">Edit this line ›</span>');
       li.addEventListener('click', () => tv.openEditor && tv.openEditor(p.file, p.line));
     }
     ui.problems.appendChild(li);

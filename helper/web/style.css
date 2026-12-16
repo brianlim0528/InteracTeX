@@ -42,8 +42,14 @@ button, select { font: inherit; }
   max-height: 40vh; overflow: auto; background: #fff3f2; color: #222;
 }
 #problems li { padding: 4px 10px; border-top: 1px solid #f0d0cd; font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; }
-#problems li.link { cursor: pointer; }
-#problems li.link:hover { background: #ffe3e0; }
+#problems li.link { cursor: pointer; display: flex; align-items: baseline; gap: 8px; }
+#problems li.link:hover { background: #ffd9d4; }
+#problems li.link .loc { text-decoration: underline; text-underline-offset: 2px; }
+#problems li.link .go {
+  margin-left: auto; flex: none; font-family: system-ui, sans-serif; font-size: 11px;
+  color: #b3261e; border: 1px solid #e3a49d; border-radius: 10px; padding: 0 8px; background: #fff;
+}
+#problems li.link:hover .go { background: #b3261e; border-color: #b3261e; color: #fff; }
 #problems .loc { color: #b3261e; margin-right: 8px; }
 
 #views { flex: 1; position: relative; min-height: 0; display: flex; }
