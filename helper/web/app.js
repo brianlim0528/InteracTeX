@@ -398,7 +398,7 @@ function renderProblems(b) {
   ui.errorbar.hidden = false;
   // Says plainly that the bar opens the list (it is a button).
   const title = `⚠ Build failed — ${n} problem${n === 1 ? '' : 's'}` +
-    (doc ? ' (showing the last good PDF)' : '');
+    (doc ? ' (showing the last good render)' : '');
   ui.errorToggle.innerHTML = `<span>${esc(title)}</span>` +
     `<span class="eb-more">${ui.problems.hidden ? 'Show details ▾' : 'Hide details ▴'}</span>`;
   ui.errorToggle.setAttribute('aria-expanded', String(!ui.problems.hidden));
