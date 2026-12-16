@@ -588,7 +588,7 @@ export const register: Register = (on, options) => {
 
   on('tool.run', { tool: 'mcp__interactex__list' }, async ($) => {
     const text = await listViewers($)
-    return { result: { text }, content: [{ type: 'text', text }] }
+    return { result: text }
   })
 
   on('command.run', { command: 'interactex' }, async ($, e) => {
@@ -616,7 +616,7 @@ export const register: Register = (on, options) => {
       const text = r.url && !/default browser/.test(r.text)
         ? `${r.text}\nTell the person this link; it works once, in any browser.`
         : r.text
-      return { result: { text, url: r.url ?? null }, content: [{ type: 'text', text }] }
+      return { result: text }
     } catch (err) {
       return { deny: `${DISPLAY}: could not start the viewer: ${(err as Error).message}` }
     }
@@ -626,7 +626,7 @@ export const register: Register = (on, options) => {
     const args = e as unknown as { file?: unknown; force?: unknown }
     const file = typeof args.file === 'string' && args.file ? unquote(args.file) : undefined
     const text = await stopViewers($, file, args.force !== true)
-    return { result: { text }, content: [{ type: 'text', text }] }
+    return { result: text }
   })
 
   // Tell the helper which files Claude edited, so its highlights are tinted.
