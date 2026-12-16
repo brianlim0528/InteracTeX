@@ -57,3 +57,40 @@ func TestBlockAtCap(t *testing.T) {
 		t.Fatalf("end clamp: %v", got)
 	}
 }
+
+func TestBlockAtBlankInsideDisplayMath(t *testing.T) {
+	lines := []string{
+		"before", "",
+		"text", `\[`, "  a = b", "", "  c = d", `\]`, "more", "",
+		"after",
+	}
+	for _, at := range []int{3, 5, 6, 7, 9} {
+		if got, want := BlockAt(lines, at), (LineRange{3, 9}); got != want {
+			t.Fatalf("line %d: got %v want %v", at, got, want)
+		}
+	}
+	if got, want := BlockAt(lines, 11), (LineRange{11, 11}); got != want {
+		t.Fatalf("after: got %v want %v", got, want)
+	}
+}
+
+func TestBlockAtDisplayMathEdgeCases(t *testing.T) {
+	// $$ … $$ with a blank line inside
+	d := []string{"x", "$$", "", "y", "$$", "", "z"}
+	if got, want := BlockAt(d, 4), (LineRange{1, 5}); got != want {
+		t.Fatalf("$$: got %v want %v", got, want)
+	}
+	// \\[2pt] is a line break, % \[ is a comment, one-line \[ \] closes itself
+	o := []string{`a \\[2pt] b`, `% \[`, `\[ x \]`, "", "c"}
+	if got, want := BlockAt(o, 5), (LineRange{5, 5}); got != want {
+		t.Fatalf("not math: got %v want %v", got, want)
+	}
+	// an unclosed \[ does not swallow the rest of the file
+	u := []string{`\[`, "x"}
+	for i := 0; i < 50; i++ {
+		u = append(u, "", "p")
+	}
+	if got := BlockAt(u, len(u)); got.End-got.Start > 1 {
+		t.Fatalf("unclosed: got %v", got)
+	}
+}

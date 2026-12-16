@@ -70,7 +70,10 @@ func enclosingEnv(lines []string, line int) (LineRange, bool) {
 }
 
 func paragraph(lines []string, line int) LineRange {
-	blank := func(i int) bool { return strings.TrimSpace(lines[i-1]) == "" }
+	// A blank line inside display math (\[ … \] or $$ … $$) is a LaTeX error,
+	// not a paragraph break: keep the equation and its paragraph together.
+	inMath := displayMath(lines)
+	blank := func(i int) bool { return !inMath[i-1] && strings.TrimSpace(lines[i-1]) == "" }
 	if blank(line) {
 		return LineRange{line, line}
 	}
@@ -82,6 +85,56 @@ func paragraph(lines []string, line int) LineRange {
 		e++
 	}
 	return LineRange{s, e}
+}
+
+// displayMath reports, per line, whether the line lies inside a display-math
+// span opened by \[ or $$ on an earlier line and not yet closed. \\[2pt]
+// (a line break with spacing) and comments are not math delimiters. An
+// unclosed span ends at the file's end; as a guard against a stray \[ it
+// is dropped if it runs past maxBlockLines.
+func displayMath(lines []string) []bool {
+	in := make([]bool, len(lines))
+	open := -1 // line index where the current span opened, or -1
+	var dollar bool
+	for i, l := range lines {
+		if open >= 0 && i > open {
+			in[i] = true
+		}
+		for j := 0; j < len(l); j++ {
+			c := l[j]
+			if c == '\\' && j+1 < len(l) {
+				n := l[j+1]
+				switch {
+				case n == '[' && open < 0 && !(j > 0 && l[j-1] == '\\'):
+					open, dollar = i, false
+				case n == ']' && open >= 0 && !dollar:
+					in[i] = false
+					open = -1
+				}
+				j++ // skip the escaped character (\\, \%, \$, \[ …)
+				continue
+			}
+			if c == '%' {
+				break // comment
+			}
+			if c == '$' && j+1 < len(l) && l[j+1] == '$' {
+				if open < 0 {
+					open, dollar = i, true
+				} else if dollar {
+					in[i] = false
+					open = -1
+				}
+				j++
+			}
+		}
+		if open >= 0 && i-open > maxBlockLines {
+			for k := open + 1; k <= i; k++ {
+				in[k] = false
+			}
+			open = -1
+		}
+	}
+	return in
 }
 
 func capRange(r LineRange, line int) LineRange {
