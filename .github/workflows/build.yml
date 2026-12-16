@@ -71,7 +71,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: interactex-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: bin/*
+          # Only the file this job built: bin/ also holds the binaries
+          # committed earlier, and merging those stale copies from every
+          # artifact can overwrite the fresh ones.
+          path: bin/interactex-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}
+          if-no-files-found: error
 
   commit:
     needs: build
