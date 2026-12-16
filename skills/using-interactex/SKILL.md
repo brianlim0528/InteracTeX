@@ -55,9 +55,10 @@ the tools. When they ask to change one, tell them the name and where it lives.
 | `idleMinutes` | `180` (0 = never) | Minutes a viewer the person opened or asked for stays with no window showing it. |
 | `autoIdleMinutes` | `10` (0 = never) | The same for viewers you opened on your own. |
 
-Where: the install screen, then `/config` in a terminal session; both write
-`pluginConfigs` → `interactex` → `options` in `~/.claude/settings.json`, which
-can also be edited by hand (then `/reload-plugins`).
+Where: `/plugin configure interactex@interactex` in a terminal session, or
+from a shell `claude plugin configure interactex@interactex` (it lists the
+current values; `--values-stdin` takes a JSON object of new ones). Then
+`/reload-plugins` or a new session.
 
 ## Where it shows
 

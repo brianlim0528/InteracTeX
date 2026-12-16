@@ -165,18 +165,20 @@ plugin.
 | `idleMinutes` | Close an unwatched viewer after (minutes) | a number; `0` = never | `180` | A viewer you opened (`/interactex`) or asked Claude for closes after this long with no window showing it. |
 | `autoIdleMinutes` | Close an unwatched automatic viewer after (minutes) | a number; `0` = never | `10` | The same, for a viewer Claude opened on its own. |
 
-**Where to change them:** the install screen asks for them; later, in a
-terminal session, `/config` lists them under the plugin. They are stored in
-your user settings (`~/.claude/settings.json`), where you can also edit them by
-hand, then run `/reload-plugins`:
+**Where to change them:** in a terminal session, `/plugin configure interactex@interactex`.
+From a shell, this lists the current values:
 
-```json
-"pluginConfigs": {
-  "interactex": {
-    "options": { "autoOpen": "when I work on a LaTeX document", "autoIdleMinutes": 10 }
-  }
-}
 ```
+claude plugin configure interactex@interactex
+```
+
+and this sets some (the others keep their values):
+
+```
+echo '{"autoOpen": "when I work on a LaTeX document", "autoIdleMinutes": "10"}' | claude plugin configure interactex@interactex --values-stdin
+```
+
+Then run `/reload-plugins`, or start a new session.
 
 ## Security
 
