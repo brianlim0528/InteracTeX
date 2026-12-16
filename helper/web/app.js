@@ -47,8 +47,8 @@ const tv = window.texview = {
     return { page, x: (clientX - r.left) * sz.w / r.width, y: (clientY - r.top) * sz.h / r.height };
   },
   openEditor: null, // set by editor.js
-  // Functions that return true while an editor holds unapplied edits
-  // (asked before opening another main file).
+  // Functions that return true (and flash their Apply) while an editor
+  // holds unapplied edits; opening another main file waits for them.
   unapplied: [],
   buildListeners: [], // called with each build event (source view reloads)
   statusListeners: [], // called with each status event ({state, warning})
@@ -503,8 +503,8 @@ async function loadDoc() {
 // The folder button opens the system's file dialog (shown by the helper,
 // which can see real paths) to choose another main .tex file.
 ui.openFile.addEventListener('click', async () => {
-  if (tv.unapplied.some((f) => f()) &&
-      !confirm('You have unapplied edits. Open another file anyway (they are dropped)?')) return;
+  // Unapplied edits (TeX view or popup): don't switch; their Apply flashes.
+  if (tv.unapplied.some((f) => f())) return;
   ui.openFile.disabled = true;
   const tip = ui.openFile.dataset.tip;
   ui.openFile.dataset.tip = 'Choose a file in the dialog that opened…';

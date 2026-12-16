@@ -372,3 +372,10 @@ body.mode-source #changes, body.mode-source #zoom { display: none; }
 #src-compare .pp-cmp-text { flex: 1; min-height: 0; max-height: none; white-space: pre; word-break: normal; font: 13px/18px ui-monospace, Consolas, monospace; tab-size: 4; padding: 6px 10px; }
 /* merged in from the file during a conflict (not clashing): yellow in both */
 .pp-cf-fresh { background: #ffe066; border-radius: 2px; box-shadow: 0 0 0 1px #f0c419; }
+
+/* Apply flashes (bold, glowing) when something needs the edits applied first */
+button.primary.apply-flash { animation: apply-flash 1.6s ease-out; }
+@keyframes apply-flash {
+  0%, 60% { font-weight: 700; box-shadow: 0 0 0 3px rgba(47, 111, 219, .45); }
+  100% { font-weight: normal; box-shadow: none; }
+}

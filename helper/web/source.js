@@ -453,7 +453,15 @@ async function follow() {
   }
 }
 tv.buildListeners.push(() => { follow(); });
-tv.unapplied.push(() => st.mode === 'source' && dirty());
+tv.unapplied.push(() => {
+  if (st.mode !== 'source' || !dirty()) return false;
+  flashHint();
+  ui.apply.classList.remove('apply-flash');
+  void ui.apply.offsetWidth; // restart the animation
+  ui.apply.classList.add('apply-flash');
+  return true;
+});
+ui.apply.addEventListener('animationend', () => ui.apply.classList.remove('apply-flash'));
 
 render();
 

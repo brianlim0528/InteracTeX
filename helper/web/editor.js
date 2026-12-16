@@ -927,7 +927,18 @@ window.openEditor = tv.openEditor;
 // (compiling) and again when the build finishes.
 tv.statusListeners.push((s) => { if (current && s.state === 'compiling') track(current); });
 tv.buildListeners.push(() => { if (current) { markBuild(current); track(current); } });
-tv.unapplied.push(() => !!current && dirty(current));
+tv.unapplied.push(() => {
+  if (!current || !dirty(current)) return false;
+  const st = current;
+  for (const e of [st.hintApply, st.saveBtn]) {
+    const cls = e === st.saveBtn ? 'apply-flash' : 'flash';
+    e.classList.remove(cls);
+    void e.offsetWidth; // restart the animation
+    e.classList.add(cls);
+  }
+  st.saveBtn.addEventListener('animationend', () => st.saveBtn.classList.remove('apply-flash'), { once: true });
+  return true;
+});
 
 // markBuild gives the popup a red edge while the document does not compile.
 function markBuild(st) {
