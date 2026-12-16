@@ -67,6 +67,7 @@ func New(s *session.Session, b synctex.Bridge, token string) http.Handler {
 	authed.HandleFunc("GET /files", sv.files)
 	authed.HandleFunc("POST /file", sv.file)
 	authed.HandleFunc("POST /forward", sv.forward)
+	authed.HandleFunc("POST /track", sv.track)
 	authed.HandleFunc("POST /engine", sv.engine)
 	authed.HandleFunc("POST /hint", sv.hint)
 	mux.Handle("/", sv.auth(authed))
@@ -333,7 +334,12 @@ func (sv *server) writeBlock(w http.ResponseWriter, file string, line int) {
 	if line > len(lines) {
 		line = len(lines)
 	}
-	b := edit.BlockAt(lines, line)
+	writeJSON(w, http.StatusOK, blockResp(rel, lines, edit.BlockAt(lines, line), line))
+}
+
+// blockResp describes range b of lines (End = Start-1 for an empty range)
+// with its context, for the popup.
+func blockResp(rel string, lines []string, b edit.LineRange, line int) reverseResp {
 	resp := reverseResp{
 		File:   rel,
 		Line:   line,
@@ -353,7 +359,50 @@ func (sv *server) writeBlock(w http.ResponseWriter, file string, line int) {
 			break
 		}
 	}
-	writeJSON(w, http.StatusOK, resp)
+	return resp
+}
+
+// track follows the popup's block across a change of its file: given the
+// file as the popup last saw it (old) and the block's range in it, it
+// answers with where that block is now, its current text, and whether that
+// text changed (touched) or was deleted (gone). full is the file now: the
+// popup's next "old".
+func (sv *server) track(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File  string `json:"file"`
+		Start int    `json:"start"`
+		End   int    `json:"end"`
+		Old   string `json:"old"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	abs, rel, err := sv.editable(req.File)
+	if err != nil {
+		jsonError(w, http.StatusForbidden, "source is not an editable project file")
+		return
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		jsonError(w, http.StatusNotFound, "cannot read source")
+		return
+	}
+	lines, _ := edit.SplitLines(data)
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
+	old := strings.Split(req.Old, "\n")
+	if req.Start < 1 || req.End < req.Start || req.End > len(old) {
+		jsonError(w, http.StatusBadRequest, "invalid line range")
+		return
+	}
+	b, touched := edit.MapRange(old, lines, edit.LineRange{Start: req.Start, End: req.End})
+	writeJSON(w, http.StatusOK, struct {
+		reverseResp
+		Touched bool   `json:"touched"`
+		Gone    bool   `json:"gone"`
+		Full    string `json:"full"`
+	}{blockResp(rel, lines, b, b.Start), touched, b.End < b.Start, strings.Join(lines, "\n")})
 }
 
 func (sv *server) save(w http.ResponseWriter, r *http.Request) {

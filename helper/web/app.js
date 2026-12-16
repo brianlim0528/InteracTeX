@@ -43,6 +43,7 @@ const tv = window.texview = {
   },
   openEditor: null, // set by editor.js
   buildListeners: [], // called with each build event (source view reloads)
+  statusListeners: [], // called with each status event ({state, warning})
   // showBox scrolls the PDF to a SyncTeX box and flashes it (source -> PDF).
   showBox(page, b) {
     scrollToBox(page, b);
@@ -371,6 +372,7 @@ function connect() {
     const st = JSON.parse(e.data);
     status = st.state;
     warning = st.warning || '';
+    for (const f of tv.statusListeners) f(st);
     renderState();
     if (lastBuild) renderProblems(lastBuild);
   });

@@ -188,3 +188,10 @@ body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fi
 .pp-nav.pp-none:hover { background: none; color: #c4c4c4; }
 .pp-nav.pp-none .pp-arrow, .pp-nav.pp-none .pp-nav-key { visibility: hidden; }
 .pp-nav.pp-none .pp-nav-text { font-style: italic; font-family: system-ui, sans-serif; font-size: 11px; }
+
+/* popup: brief flash when its text was refreshed from the file */
+.pp-text.pp-updated, .pp-preview.pp-updated { animation: pp-updated 1.8s ease-out; }
+@keyframes pp-updated {
+  0%, 25% { background-color: #fff1a8; box-shadow: 0 0 0 2px #f0c419; }
+  100% { background-color: inherit; box-shadow: none; }
+}

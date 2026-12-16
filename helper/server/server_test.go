@@ -623,3 +623,42 @@ func TestBlockPrevNext(t *testing.T) {
 		t.Fatalf("top block: prev=%+v next=%+v", got.Prev, got.Next)
 	}
 }
+
+// TestTrack: the popup's block is followed across an outside change.
+func TestTrack(t *testing.T) {
+	e := setup(t)
+	path := filepath.Join(e.p.Root, "chap", "intro.tex")
+	old := strings.TrimSuffix(introText, "\n") // "i1\ni2\n\np1\np2\n\ni7\ni8"
+	type resp struct {
+		Block struct {
+			Start, End int
+			Text       string
+		}
+		Touched, Gone bool
+		Full          string
+	}
+	track := func() resp {
+		var got resp
+		r := e.post(t, "/track", map[string]any{"file": "chap/intro.tex", "start": 4, "end": 5, "old": old})
+		if r.StatusCode != 200 {
+			t.Fatalf("track: %d %s", r.StatusCode, body(t, r))
+		}
+		json.NewDecoder(r.Body).Decode(&got)
+		return got
+	}
+	// moved by an insert above, text unchanged
+	os.WriteFile(path, []byte("new\ni1\ni2\n\np1\np2\n\ni7\ni8\n"), 0o644)
+	if g := track(); g.Touched || g.Block.Start != 5 || g.Block.End != 6 || g.Block.Text != "p1\np2" {
+		t.Fatalf("moved: %+v", g)
+	}
+	// changed inside
+	os.WriteFile(path, []byte("i1\ni2\n\np1\np2 by claude\nextra\n\ni7\ni8\n"), 0o644)
+	if g := track(); !g.Touched || g.Block.Start != 4 || g.Block.End != 6 || g.Block.Text != "p1\np2 by claude\nextra" || g.Full != "i1\ni2\n\np1\np2 by claude\nextra\n\ni7\ni8" {
+		t.Fatalf("changed: %+v", g)
+	}
+	// deleted
+	os.WriteFile(path, []byte("i1\ni2\n\n\ni7\ni8\n"), 0o644)
+	if g := track(); !g.Touched || !g.Gone {
+		t.Fatalf("deleted: %+v", g)
+	}
+}

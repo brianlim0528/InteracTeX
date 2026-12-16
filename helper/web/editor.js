@@ -149,6 +149,69 @@ function showBlock(st, data) {
   renderPreview(st);
 }
 
+// snapshot records the whole file as the popup sees it, so a later outside
+// change (Claude, another editor) can be traced back to this block.
+async function snapshot(st) {
+  st.full = null;
+  if (!st.data) return;
+  const r = await postJSON('/file', { file: st.data.file });
+  if (current === st && r.status === 200) st.full = r.data.block.text;
+}
+
+// track runs after the file may have changed outside the popup. It follows
+// the block to where it is now. If its text changed and nothing here is
+// unapplied, the popup takes the new text and flashes; with unapplied edits
+// it only warns (applying will then report the conflict).
+async function track(st) {
+  if (current !== st || !st.data || st.full === null || st.busy || st.conflict || st.gone) return;
+  if (st.tracking) { st.trackAgain = true; return; }
+  st.tracking = true;
+  try {
+    const b = st.data.block;
+    const r = await postJSON('/track', { file: st.data.file, start: b.start, end: b.end, old: st.full });
+    if (current !== st || r.status !== 200 || st.busy || st.data.block !== b) return;
+    const d = r.data;
+    if (!d.touched) { // same text, maybe moved
+      st.full = d.full;
+      st.data.block = d.block;
+      st.data.prev = d.prev;
+      st.data.next = d.next;
+      st.target = { kind: 'line', file: d.file, line: d.block.start };
+      setLoc(st);
+      showNav(st);
+      return;
+    }
+    if (dirty(st)) {
+      setMsg(st, 'This part was also changed in the file (for example by Claude) while you were editing. Applying will report the conflict.', 'warn');
+      return;
+    }
+    // Nothing unapplied here: take the file's new text.
+    st.full = d.full;
+    const caret = st.ta.selectionStart;
+    const top = st.ta.scrollTop;
+    showBlock(st, d);
+    st.target = { kind: 'line', file: d.file, line: d.block.start };
+    if (d.gone) {
+      st.gone = true;
+      st.ta.readOnly = true;
+      setLoc(st);
+      setMsg(st, 'This part was deleted in the file. Use ▲ / ▼ to move on, or Esc to close.', 'warn');
+    } else {
+      st.ta.setSelectionRange(Math.min(caret, st.ta.value.length), Math.min(caret, st.ta.value.length));
+      st.ta.scrollTop = top;
+      setMsg(st, 'Updated: this part changed in the file.');
+    }
+    for (const box of [st.ta, st.preview]) {
+      box.classList.remove('pp-updated');
+      void box.offsetWidth; // restart the animation
+      box.classList.add('pp-updated');
+    }
+  } finally {
+    st.tracking = false;
+    if (st.trackAgain) { st.trackAgain = false; track(st); }
+  }
+}
+
 function renderPreview(st) {
   st.preview.innerHTML = latexToHTML(st.ta.value); // escaped by latexToHTML
   if (window.renderMathInElement) {
@@ -196,6 +259,11 @@ async function apply(st, andClose) {
       const oldLen = b.end - b.start + 1;
       const newLen = written === '' || written === BOM ? 0 : written.split('\n').length;
       if (st.data.next) st.data.next.line += newLen - oldLen; // lines below moved
+      if (st.full !== null) { // keep the file snapshot in step with our write
+        const all = st.full.split('\n');
+        all.splice(b.start - 1, oldLen, ...(newLen ? written.split('\n') : []));
+        st.full = all.length ? all.join('\n') : '';
+      }
       st.initial = value.replace(/\r?\n$/, '');
       if (st.ta.value === value) st.ta.value = st.initial;
       st.applied = true;
@@ -250,6 +318,7 @@ async function step(st, dir) {
     st.mineBox.hidden = true;
     st.target = { kind: 'line', file: st.data.file, line };
     showBlock(st, data);
+    snapshot(st);
     st.ta.focus();
   } catch (e) {
     setMsg(st, e.message, 'err');
@@ -263,6 +332,7 @@ async function reload(st) {
     const data = await lookup(st.target);
     if (current !== st) return;
     showBlock(st, data);
+    snapshot(st);
     st.mine.value = mine;
     st.mineBox.hidden = false;
     st.conflict = false;
@@ -311,7 +381,7 @@ async function open(target) {
   const root = el('div', 'popup');
   const saved = getWidth();
   if (saved >= 320) root.style.width = `${Math.min(saved, innerWidth - 16)}px`;
-  const st = { root, target, busy: false, conflict: false, initial: '', moved: false, applied: false };
+  const st = { root, target, busy: false, conflict: false, initial: '', moved: false, applied: false, full: null };
   current = st;
 
   const head = el('div', 'pp-head');
@@ -415,6 +485,7 @@ async function open(target) {
     const data = await lookup(target);
     if (current !== st) return;
     showBlock(st, data);
+    snapshot(st);
   } catch (e) {
     if (current !== st) return;
     st.ta.hidden = true;
@@ -443,3 +514,8 @@ viewer.addEventListener('dblclick', (e) => {
 
 tv.openEditor = (file, line) => open({ kind: 'line', file, line });
 window.openEditor = tv.openEditor;
+
+// Follow outside changes to the open popup's file: when a change is noticed
+// (compiling) and again when the build finishes.
+tv.statusListeners.push((s) => { if (current && s.state === 'compiling') track(current); });
+tv.buildListeners.push(() => { if (current) track(current); });
