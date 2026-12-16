@@ -396,8 +396,12 @@ function renderProblems(b) {
   const probs = b.problems || [];
   const n = probs.length;
   ui.errorbar.hidden = false;
-  ui.errorToggle.textContent = `Build failed — ${n} problem${n === 1 ? '' : 's'}` +
+  // Says plainly that the bar opens the list (it is a button).
+  const title = `⚠ Build failed — ${n} problem${n === 1 ? '' : 's'}` +
     (doc ? ' (showing the last good PDF)' : '');
+  ui.errorToggle.innerHTML = `<span>${esc(title)}</span>` +
+    `<span class="eb-more">${ui.problems.hidden ? 'Show details ▾' : 'Hide details ▴'}</span>`;
+  ui.errorToggle.setAttribute('aria-expanded', String(!ui.problems.hidden));
   ui.problems.innerHTML = '';
   for (const p of probs) {
     const li = document.createElement('li');
@@ -449,7 +453,10 @@ function connect() {
 
 // ---------- toolbar ----------
 
-ui.errorToggle.addEventListener('click', () => { ui.problems.hidden = !ui.problems.hidden; });
+ui.errorToggle.addEventListener('click', () => {
+  ui.problems.hidden = !ui.problems.hidden;
+  if (lastBuild) renderProblems(lastBuild);
+});
 $('chg-prev').addEventListener('click', () => jumpChange(-1));
 $('chg-next').addEventListener('click', () => jumpChange(1));
 $('chg-seen').addEventListener('click', markSeen);

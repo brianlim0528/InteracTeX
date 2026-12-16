@@ -24,7 +24,8 @@ beside the chat.
   and below (the nearest text in that direction), or press Ctrl+↑ / Ctrl+↓, to
   move to the previous / next paragraph (apply first). Drag the
   top bar to move the editor and its bottom-right corner to resize it; texview
-  remembers its width and position.
+  remembers its width and position. Both the edit box and the file's version
+  (below) show the file's line numbers.
 - **Outside edits while the editor is open.** If Claude (or anything else) changes
   the paragraph you have open, the editor follows. Changed words are marked
   yellow in the edit box and a red bar shows where words were removed (hover
@@ -56,8 +57,8 @@ beside the chat.
   edits, changes to other paragraphs are merged in (marked), and a paragraph
   you both changed opens the file's version below the editor (Keep mine /
   Take file's / Combine; Apply and switching wait until it is settled).
-- **Errors stay visible.** A failed build shows a red bar with the problems
-  (click one to edit that line) and keeps the last good PDF on screen.
+- **Errors stay visible.** A failed build shows a red bar; **Show details** opens the
+  problems (click one to edit that line) and keeps the last good PDF on screen.
 
 ## Requirements
 

@@ -29,9 +29,14 @@ button, select { font: inherit; }
 
 #errorbar { flex: none; background: #b3261e; color: #fff; }
 #errorbar-toggle {
-  display: block; width: 100%; text-align: left; padding: 5px 10px;
+  display: flex; justify-content: space-between; gap: 12px; width: 100%; text-align: left; padding: 5px 10px;
   background: none; border: 0; color: inherit; cursor: pointer; font-weight: 600;
 }
+#errorbar-toggle:hover { background: rgba(255, 255, 255, 0.14); }
+#errorbar-toggle .eb-more {
+  flex: none; font-weight: 400; padding: 0 8px; border: 1px solid rgba(255, 255, 255, 0.7); border-radius: 10px;
+}
+#errorbar-toggle:hover .eb-more { background: #fff; color: #b3261e; }
 #problems {
   margin: 0; padding: 0 0 6px; list-style: none;
   max-height: 40vh; overflow: auto; background: #fff3f2; color: #222;
@@ -215,6 +220,30 @@ body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fi
   color: transparent; background: transparent; pointer-events: none; transition: opacity 1.5s;
 }
 .pp-hl[hidden] { display: none; }
+
+/* line numbers in the popup: a grey gutter left of the edit box and of the
+   "version now in the file" box; .pp-ln copies the text layout behind it */
+.pp-ln {
+  position: absolute; z-index: 0; margin: 0; border: 0; padding: 4px; overflow: hidden;
+  color: transparent; background: transparent; pointer-events: none; user-select: none;
+}
+.pp-ln > div { position: relative; }
+.pp-ln > div::before {
+  content: attr(data-n); position: absolute; right: 100%; margin-right: 8px;
+  color: #999; text-align: right; white-space: nowrap;
+}
+.pp-ta-wrap.pp-numbered > .pp-text, .pp-ta-wrap.pp-numbered > .pp-hl, .pp-ta-wrap.pp-numbered > .pp-ln {
+  padding-left: calc(var(--ln) + 14px);
+}
+.pp-ta-wrap.pp-numbered { background: linear-gradient(to right, #f3f3f3 calc(var(--ln) + 10px), #fff 0); }
+.pp-cmp-text.pp-numbered {
+  position: relative; padding-left: calc(var(--ln) + 14px);
+  background: linear-gradient(to right, #f3f3f3 calc(var(--ln) + 9px), #fff 0);
+}
+.pp-cmp-text > .pp-ln {
+  top: 0; left: 0; right: 0; padding: 3px 5px 3px calc(var(--ln) + 14px); overflow: visible;
+  font: inherit; white-space: pre-wrap; word-break: break-word;
+}
 .pp-hl.pp-hl-fading { opacity: 0; }
 .pp-hl mark.pp-hl-add { background: #ffe066; color: transparent; border-radius: 2px; box-shadow: 0 0 0 1px #f0c419; }
 .pp-hl .pp-hl-del { position: relative; }

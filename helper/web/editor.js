@@ -325,6 +325,40 @@ function syncLayer(st) {
   layer.style.height = `${ta.clientHeight}px`;
   layer.scrollTop = ta.scrollTop;
   layer.scrollLeft = ta.scrollLeft;
+  const ln = st.lnLayer;
+  if (ln) {
+    for (const k of ['top', 'left', 'width', 'height']) ln.style[k] = layer.style[k];
+    ln.scrollTop = ta.scrollTop;
+  }
+}
+
+// ---------- line numbers (popup only) ----------
+
+// numberLines fills box with one block per line of text, its file line
+// number drawn left of it (::before), the text itself invisible: laid out
+// like the text it sits behind, so a wrapped line keeps its one number.
+// host gets --ln, the gutter width, which the text boxes pad by.
+function numberLines(box, text, start, host) {
+  const lines = text.split('\n');
+  host.style.setProperty('--ln', `${Math.max(2, String(start + lines.length - 1).length)}ch`);
+  host.classList.add('pp-numbered');
+  box.replaceChildren(...lines.map((l, i) => {
+    const d = el('div', '', l || ' ');
+    d.dataset.n = start + i;
+    return d;
+  }));
+}
+
+// drawLines numbers the edit box from the block's first line in the file.
+function drawLines(st) {
+  const start = (st.data && st.data.block && st.data.block.start) || 1;
+  const text = st.ta.value;
+  const key = `${start}\n${text}`;
+  if (st.lnKey !== key) {
+    st.lnKey = key;
+    numberLines(st.lnLayer, text, start, st.taWrap);
+  }
+  syncLayer(st);
 }
 
 function flash(st) {
@@ -406,6 +440,12 @@ function refreshConflict(st) {
   st.hlLayer.hidden = !cl.length && !mineRanges.fresh.length;
   st.compareText.textContent = '';
   paint(st.compareText, theirs, theirsRanges, 'theirs');
+  if (st.lnLayer) { // popup: number the file's version like the edit box
+    const ln = el('div', 'pp-ln');
+    ln.setAttribute('aria-hidden', 'true');
+    numberLines(ln, theirs, (st.data && st.data.block && st.data.block.start) || 1, st.compareText);
+    st.compareText.append(ln);
+  }
 }
 
 // paint appends text to box with conflict lines and differing words wrapped
@@ -686,10 +726,25 @@ async function open(target) {
   st.hlLayer = el('div', 'pp-hl pp-text');
   st.hlLayer.hidden = true;
   st.hlLayer.setAttribute('aria-hidden', 'true');
+  st.lnLayer = el('div', 'pp-ln pp-text');
+  st.lnLayer.setAttribute('aria-hidden', 'true');
   const taWrap = el('div', 'pp-ta-wrap');
-  taWrap.append(st.hlLayer, st.ta);
-  st.ta.addEventListener('scroll', () => { st.hlLayer.scrollTop = st.ta.scrollTop; });
-  new ResizeObserver(() => { if (!st.hlLayer.hidden) syncLayer(st); }).observe(st.ta);
+  st.taWrap = taWrap;
+  taWrap.append(st.lnLayer, st.hlLayer, st.ta);
+  // Every way the box's text changes (typing, loading a block, merging an
+  // outside edit, Keep/Take/Combine) renumbers it.
+  const valueProp = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value');
+  Object.defineProperty(st.ta, 'value', {
+    configurable: true,
+    get() { return valueProp.get.call(this); },
+    set(v) { valueProp.set.call(this, v); queueMicrotask(() => drawLines(st)); },
+  });
+  st.ta.addEventListener('input', () => drawLines(st));
+  st.ta.addEventListener('scroll', () => {
+    st.hlLayer.scrollTop = st.ta.scrollTop;
+    st.lnLayer.scrollTop = st.ta.scrollTop;
+  });
+  new ResizeObserver(() => syncLayer(st)).observe(st.ta);
   [st.after, st.afterText] = ctxLine('▼', 'Ctrl+↓', 'Go to the next paragraph (Ctrl+Down)');
   st.before.addEventListener('click', () => step(st, -1));
   st.after.addEventListener('click', () => step(st, 1));
