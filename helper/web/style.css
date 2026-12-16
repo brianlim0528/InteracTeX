@@ -250,3 +250,9 @@ body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fi
   0%, 25% { box-shadow: 0 0 0 2px #f0c419; }
   100% { box-shadow: 0 0 0 2px transparent; }
 }
+/* the three ways to settle a conflict flash when blocked actions are tried */
+.pp-cmp-actions button.pp-settle { animation: pp-settle 1.6s ease-out; }
+@keyframes pp-settle {
+  0%, 40% { background: #d6e4ff; border-color: #2f6fdb; box-shadow: 0 0 0 3px #8fb2f5; }
+  100% { box-shadow: 0 0 0 3px transparent; }
+}

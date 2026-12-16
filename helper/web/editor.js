@@ -485,6 +485,7 @@ function setMsg(st, text, kind) {
 // closes afterwards; Ctrl+Enter keeps it open for more edits. Returns true
 // when the file holds the buffer's text.
 async function apply(st, andClose) {
+  if (mustSettle(st)) return false;
   if (!st.data || st.busy || st.conflict) return false; // no block loaded yet
   if (!dirty(st)) {
     if (andClose && st.applied) close();
@@ -550,6 +551,7 @@ async function apply(st, andClose) {
 // step moves the popup to the previous (dir -1) or next (dir 1) block. It
 // refuses while there are unapplied edits and points at Ctrl+Enter instead.
 async function step(st, dir) {
+  if (mustSettle(st)) return;
   if (!st.data || st.busy) return;
   if (dirty(st)) {
     st.hintApply.classList.remove('flash');
@@ -620,7 +622,21 @@ function dragging(el, ok, begin, move, end) {
   });
 }
 
+// mustSettle: while the file's version is shown (an open conflict), Apply,
+// Cancel/Close, ▲/▼ and their keys do nothing; instead the three ways to
+// settle it flash so the user sees what to do first.
+function mustSettle(st) {
+  if (!st || !st.compareBox || st.compareBox.hidden) return false;
+  for (const b of st.cmpButtons) {
+    b.classList.remove('pp-settle');
+    void b.offsetWidth; // restart the animation
+    b.classList.add('pp-settle');
+  }
+  return true;
+}
+
 async function open(target) {
+  if (mustSettle(current)) return;
   if (current && dirty(current) && !current.conflict) {
     current.ta.focus(); // don't throw away unapplied typing by accident
     current.hintApply.classList.remove('flash');
@@ -696,6 +712,8 @@ async function open(target) {
   const combineBtn = el('button', '', 'Combine');
   combineBtn.title = 'Put both versions in the edit box, marked with % comment lines, to tidy up';
   cmpActions.append(keepBtn, takeBtn, combineBtn);
+  st.cmpButtons = [keepBtn, takeBtn, combineBtn];
+  for (const b of st.cmpButtons) b.addEventListener('animationend', () => b.classList.remove('pp-settle'));
   st.compareLabel = el('div', 'pp-label', '');
   st.compareBox.append(st.compareLabel, st.compareText, cmpActions);
   keepBtn.addEventListener('click', () => {
@@ -792,12 +810,12 @@ async function open(target) {
     }, 150);
   });
   // Cancel / Esc close the popup; edits not yet applied are dropped with it.
-  cancelBtn.addEventListener('click', close);
+  cancelBtn.addEventListener('click', () => { if (!mustSettle(st)) close(); });
   st.saveBtn.addEventListener('click', () => apply(st, true));
   reloadBtn.addEventListener('click', () => reload(st));
   st.onKey = (e) => {
     if (current !== st) return;
-    if (e.key === 'Escape') { e.preventDefault(); close(); }
+    if (e.key === 'Escape') { e.preventDefault(); if (!mustSettle(st)) close(); }
     else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); apply(st, false); }
     else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
       e.preventDefault();

@@ -38,7 +38,8 @@ beside the chat.
   version is replaced at once, the conflicts are recomputed against your
   text and everything flashes again. Settle it by editing, or with **Keep mine**,
   **Take file's** or **Combine** (both versions between `% <<<<<<<` and
-  `% >>>>>>>` comment lines). Click the "Preview" line to collapse or show
+  `% >>>>>>>` comment lines). Until it is settled, Apply, Cancel, the ▲/▼
+  rows and their keys are paused; trying them flashes those three buttons. Click the "Preview" line to collapse or show
   the preview.
 - **PDF ⇄ TeX.** The PDF / TeX switch in the toolbar swaps the PDF for an editor
   of the .tex source (any file of the project, from the file menu) and back,
