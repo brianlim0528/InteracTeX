@@ -29,8 +29,7 @@ let chain = Promise.resolve();
 let lastBuild = null;
 let status = 'connecting';
 let warning = '';          // standing notice from the helper (e.g. truncated scan)
-let changeList = [];       // [{page, box, by}] changed since seenVersion
-let seenVersion = 0;       // PDF version the counter counts from
+let changeList = [];       // [{page, box, by}] changed while in the TeX view
 let changeIdx = -1;
 let visited = new Set();   // indexes of changeList stepped to with ‹ ›
 let sessionGen = null;     // the helper's session number (changes when another main file is opened)
@@ -67,13 +66,13 @@ const tv = window.texview = {
   // highlighted while the PDF was hidden are replaced by this one picture.
   markSince(v) {
     return enqueue(async () => {
-      if (!v || v === loadedVersion) return;
+      if (!v || v === loadedVersion) { listChanges([]); return; }
       const res = await fetch('/since', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ version: v }),
       });
-      if (!res.ok) return; // too old to compare: nothing marked
+      if (!res.ok) { listChanges([]); return; } // too old to compare: nothing marked
       const d = await res.json();
       if (d.version !== loadedVersion) return; // a newer PDF is on its way
       for (const h of pagesEl.querySelectorAll('.hl:not(.hl-nav)')) h.remove();
@@ -81,6 +80,7 @@ const tv = window.texview = {
       for (const c of d.changes) {
         for (const b of c.boxes || []) addHighlight(b.page, b, 'other');
       }
+      listChanges(d.changes);
     });
   },
 };
@@ -228,7 +228,8 @@ async function load(version) {
   live = [];
   if (oldTask) oldTask.destroy();
   renderState();
-  await countChanges();
+  // Every change stepped to: the counter goes with the next build.
+  if (changeList.length && visited.size === changeList.length) listChanges([]);
 }
 
 // relayout re-lays the same PDF (zoom, resize) and redraws highlights that
@@ -290,7 +291,7 @@ function scrollToBox(page, b) {
 }
 
 // drawChanges flashes what one build changed (highlights fade); the counter
-// is separate (countChanges).
+// is separate (listChanges, filled only on a switch from the TeX view).
 function drawChanges(c) {
   // Boxes belong to one PDF version: drop them if another one is shown
   // (a newer build superseded that version before it loaded).
@@ -304,35 +305,16 @@ function drawChanges(c) {
   }
 }
 
-// countChanges lists, for the ‹ n changes › counter, every place that
-// changed since the PDF version marked as seen (seenVersion), across any
-// number of builds, located in the PDF on screen. Stepping to every one of
-// them with ‹ › marks them seen: the next build counts afresh.
-async function countChanges() {
-  if (!loadedVersion) return;
-  if (!seenVersion) seenVersion = loadedVersion;
-  if (seenVersion === loadedVersion) {
-    changeList = [];
-  } else {
-    const res = await fetch('/since', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: seenVersion }),
-    });
-    if (res.status === 410) { // too old to compare: start counting afresh
-      seenVersion = loadedVersion;
-      changeList = [];
-    } else {
-      if (!res.ok) return;
-      const d = await res.json();
-      if (d.version !== loadedVersion) return; // a newer PDF is on its way
-      changeList = [];
-      for (const c of d.changes) {
-        for (const b of c.boxes || []) changeList.push({ page: b.page, box: b, by: 'other' });
-      }
-      changeList.sort((a, b) => a.page - b.page || a.box.y - b.box.y);
-    }
+// listChanges fills the ‹ n changes › counter. Only a switch back from the
+// TeX view does (markSince): builds while the PDF is on screen still glow
+// but are not counted. The list stays until the next switch, or until the
+// first build after you have stepped to every change.
+function listChanges(changes) {
+  changeList = [];
+  for (const c of changes) {
+    for (const b of c.boxes || []) changeList.push({ page: b.page, box: b, by: 'other' });
   }
+  changeList.sort((a, b) => a.page - b.page || a.box.y - b.box.y);
   changeIdx = -1;
   visited = new Set();
   renderChanges();
@@ -353,8 +335,6 @@ function jumpChange(step) {
   scrollToBox(c.page, c.box);
   addHighlight(c.page, c.box, c.by);
   visited.add(changeIdx);
-  // All seen: the list stays until the next build, which counts from here.
-  if (visited.size === n) seenVersion = loadedVersion;
   renderChanges();
 }
 
