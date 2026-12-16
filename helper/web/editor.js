@@ -1,7 +1,7 @@
 // texview click-to-edit popup: double-click the PDF -> SyncTeX reverse search ->
 // edit that source block in place -> guarded save (409 = file changed).
 import { latexToHTML, MATH_ENVS } from './preview.js';
-import { merge3, text as mergedText, wordChanges, resolveMine, conflictLines } from './merge.js';
+import { merge3, text as mergedText, wordChanges, resolveMine, conflictLines, openConflicts } from './merge.js';
 
 const tv = window.texview;
 const viewer = document.getElementById('viewer');
@@ -375,7 +375,7 @@ function refreshConflict(st) {
   st.compareText.classList.remove('pp-cf-pulse');
   const mine = st.ta.value;
   const theirs = st.initial;
-  const m = merge3(st.cfBase, mine, theirs);
+  const m = openConflicts(st.cfBase, mine, theirs);
   st.compareMerge = m;
   const cl = conflictLines(m.hunks);
   const mineRanges = { lines: [], words: [] };
@@ -391,14 +391,11 @@ function refreshConflict(st) {
   st.compareLabel.textContent = cl.length
     ? `Version now in the file (for example Claude’s edit) — ${cl.length} conflicting part${cl.length > 1 ? 's' : ''} marked`
     : 'Version now in the file — no conflicting lines left';
-  // The edit box's text must line up with merge3's view of it.
-  if (resolveMine(m.hunks) !== mine) { clearMarks(st); } else {
-    clearMarks(st);
-    paint(st.hlLayer, mine, mineRanges, 'mine');
-    st.hlLayer.append('\n');
-    syncLayer(st);
-    st.hlLayer.hidden = !cl.length;
-  }
+  clearMarks(st);
+  paint(st.hlLayer, mine, mineRanges, 'mine');
+  st.hlLayer.append('\n');
+  syncLayer(st);
+  st.hlLayer.hidden = !cl.length;
   st.compareText.textContent = '';
   paint(st.compareText, theirs, theirsRanges, 'theirs');
 }
