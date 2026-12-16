@@ -105,7 +105,14 @@ async function loadFiles() {
     const data = await res.json();
     const keep = ui.file.value;
     ui.file.textContent = '';
-    for (const f of data.files) {
+    // Only the files the document uses: the main file and everything it
+    // pulls in (\input, \include, \subfile, \import, at any depth, and its
+    // bibliography), not every .tex lying in the folder. A file open here
+    // that is not one of them (say, reached from a build problem) stays.
+    const files = data.used && data.used.length ? [...data.used] : [...data.files];
+    if (st.file && !files.includes(st.file)) files.push(st.file);
+    data.files = files;
+    for (const f of files) {
       const o = document.createElement('option');
       o.value = f;
       o.textContent = f === data.main ? `${f} (main)` : f;
@@ -452,7 +459,10 @@ async function follow() {
     following = false;
   }
 }
-tv.buildListeners.push(() => { follow(); });
+tv.buildListeners.push(() => {
+  follow();
+  if (st.mode === 'source') loadFiles(); // an \input may have been added or removed
+});
 tv.unapplied.push((flash = true) => {
   if (st.mode !== 'source' || !dirty()) return false;
   if (!flash) return true;

@@ -12,11 +12,16 @@ import (
 // \subimport{dir}{f} (the starred and "sub" variants too).
 var inputRe = regexp.MustCompile(`\\(input|include|subfile|(?:sub)?(?:import|inputfrom|includefrom))\*?\s*\{([^}]*)\}(?:\s*\{([^}]*)\})?`)
 
+// bibRe matches the bibliography files: \bibliography{a,b} (.bib added)
+// and biblatex's \addbibresource[opts]{refs.bib}.
+var bibRe = regexp.MustCompile(`\\(bibliography|addbibresource|addglobalbib)\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}`)
+
 const maxInputs = 500
 
-// Inputs returns the project-relative .tex files the document uses: the
-// main file first, then every file reached through \input, \include,
-// \subfile or \import from it (recursively, commented-out lines skipped).
+// Inputs returns the project-relative files the document uses: the main
+// file first, then every .tex file reached through \input, \include,
+// \subfile or \import from it (at any depth, commented-out lines skipped),
+// and the .bib files named by \bibliography or \addbibresource.
 // Files outside the project or missing on disk are left out.
 func (p Project) Inputs() []string {
 	mainRel, err := p.Rel(p.Main)
@@ -36,6 +41,24 @@ func (p Project) Inputs() []string {
 		dir := filepath.Dir(file)
 		for _, line := range strings.Split(string(src), "\n") {
 			line = stripComment(line)
+			for _, m := range bibRe.FindAllStringSubmatch(line, -1) {
+				for _, name := range strings.Split(m[2], ",") {
+					name = strings.TrimSpace(name)
+					if name == "" {
+						continue
+					}
+					if !strings.EqualFold(filepath.Ext(name), ".bib") {
+						name += ".bib"
+					}
+					abs := filepath.Join(filepath.Dir(p.Main), filepath.FromSlash(name))
+					if rel, err := p.Rel(abs); err == nil && !seen[rel] {
+						if _, err := os.Stat(abs); err == nil {
+							seen[rel] = true
+							out = append(out, rel)
+						}
+					}
+				}
+			}
 			for _, m := range inputRe.FindAllStringSubmatch(line, -1) {
 				name := strings.TrimSpace(m[2])
 				base := filepath.Dir(p.Main) // \input paths are relative to the main file's folder

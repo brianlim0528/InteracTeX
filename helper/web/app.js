@@ -487,7 +487,7 @@ async function loadDoc() {
     const d = await res.json();
     const name = d.main.split('/').pop();
     // Only the files the document uses (\input, \include, ...), not every .tex in the folder.
-    const others = (d.used || [d.main]).filter((f) => f !== d.main);
+    const others = (d.used || [d.main]).filter((f) => f !== d.main && /\.tex$/i.test(f));
     $('doc-name-text').textContent = name;
     ui.docMore.hidden = !others.length;
     ui.docMore.textContent = `(+${others.length} more)`;

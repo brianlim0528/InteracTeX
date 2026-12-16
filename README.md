@@ -55,7 +55,9 @@ beside the chat.
   rows and their keys are paused; trying them flashes those three buttons. Click the "Preview" line to collapse or show
   the preview.
 - **PDF ⇄ TeX.** The PDF / TeX switch in the toolbar swaps the PDF for an editor
-  of the .tex source (any file of the project, from the file menu) and back,
+  of the .tex source (the file menu lists the files the document uses: the
+  main file, everything it `\input`s or `\include`s at any depth, and its
+  `.bib`) and back,
   keeping your place: the source opens at the line in the middle of the PDF
   view, and going back scrolls the PDF to the line you were on (outlined in
   blue) and marks in yellow everything that changed since you last saw the
