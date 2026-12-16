@@ -10,7 +10,9 @@ beside the chat.
 - **Change highlights.** The regions that changed glow and fade out over
   about 10 seconds. Edits Claude made are tinted differently from other
   edits. The toolbar's "N changes ‹ ›" jumps between them.
-- **Click to edit.** Click any spot in the PDF and a small editor opens right
+- **Select and copy.** Drag over the PDF to select text and copy it, as in any
+  PDF viewer.
+- **Double-click to edit.** Double-click any spot in the PDF and a small editor opens right
   there with the LaTeX for that paragraph or environment, plus an approximate
   live preview (KaTeX for math). Save writes it back to the source file.
   If the file changed meanwhile, nothing is overwritten: the popup says so and

@@ -89,7 +89,28 @@ async function renderPage(el) {
   canvas.width = Math.floor(vp.width);
   canvas.height = Math.floor(vp.height);
   await page.render({ canvas, viewport: vp }).promise;
+
+  // Invisible text over the canvas, so a drag selects text and Ctrl+C copies.
+  const tl = el.querySelector('.textLayer');
+  await new pdfjsLib.TextLayer({
+    textContentSource: page.streamTextContent(),
+    container: tl,
+    viewport: page.getViewport({ scale: el._scale }),
+  }).render();
+  const end = document.createElement('div');
+  end.className = 'endOfContent';
+  tl.appendChild(end);
 }
+
+// While a selection drag is in progress, .selecting stretches the
+// endOfContent filler over the page so the selection doesn't jump.
+document.addEventListener('mousedown', (e) => {
+  const tl = e.target.closest && e.target.closest('.textLayer');
+  if (tl) tl.classList.add('selecting');
+});
+document.addEventListener('mouseup', () => {
+  for (const tl of document.querySelectorAll('.textLayer.selecting')) tl.classList.remove('selecting');
+});
 
 function makePages(d, sizes, scale) {
   const box = document.createElement('div');
@@ -100,7 +121,13 @@ function makePages(d, sizes, scale) {
     el.dataset.page = String(i + 1);
     el.style.width = `${Math.floor(sz.w * scale)}px`;
     el.style.height = `${Math.floor(sz.h * scale)}px`;
+    el.style.setProperty('--scale-factor', String(scale));
+    el.style.setProperty('--user-unit', '1');
+    el.style.setProperty('--total-scale-factor', String(scale));
     el.appendChild(document.createElement('canvas'));
+    const tl = document.createElement('div');
+    tl.className = 'textLayer';
+    el.appendChild(tl);
     const ov = document.createElement('div');
     ov.className = 'overlay';
     el.appendChild(ov);

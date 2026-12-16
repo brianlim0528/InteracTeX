@@ -1,4 +1,4 @@
-// texview click-to-edit popup: click the PDF -> SyncTeX reverse search ->
+// texview click-to-edit popup: double-click the PDF -> SyncTeX reverse search ->
 // edit that source block in place -> guarded save (409 = file changed).
 const tv = window.texview;
 const viewer = document.getElementById('viewer');
@@ -233,14 +233,12 @@ async function open(target) {
   if (!st.ta.hidden) st.ta.focus();
 }
 
-// A click (not a drag) on a page opens the editor there.
-let down = null;
-viewer.addEventListener('mousedown', (e) => { down = { x: e.clientX, y: e.clientY }; });
-viewer.addEventListener('click', (e) => {
-  if (e.button !== 0 || !down) return;
-  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
-  if (String(window.getSelection() || '')) return;
+// A double-click on a page opens the editor there; single clicks and drags
+// are left to the text layer, so text can be selected and copied.
+viewer.addEventListener('dblclick', (e) => {
+  if (e.button !== 0) return;
   const page = e.target.closest('.page');
+  if (page) window.getSelection()?.removeAllRanges();
   if (!page || !tv.pageSizes.length) return;
   const p = tv.toPdfCoords(page, e.clientX, e.clientY);
   open({ kind: 'point', ...p, clientX: e.clientX, clientY: e.clientY });

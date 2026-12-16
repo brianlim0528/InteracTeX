@@ -15,6 +15,7 @@ vendoring.
   - `pdf.min.mjs` `522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42`
   - `pdf.worker.min.mjs` `b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31`
   - `LICENSE` `0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594`
+  - `text_layer.css`: the `.textLayer` rules (lines 648-796) of `legacy/web/pdf_viewer.css` (file sha256 `d341eac2069f7f3c1f68d1edc297b665fd8a0e2a593e145b85200729823df2a2`), copied verbatim with a header comment.
 - Not vendored (size): `cmaps/`, `standard_fonts/`, `wasm/`. LaTeX output
   embeds its fonts, so these are rarely needed; JPEG 2000 / JBIG2 images
   and PDFs relying on non-embedded standard fonts may render imperfectly.
