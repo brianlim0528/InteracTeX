@@ -2,13 +2,18 @@
 // editor of the .tex source, keeping your place both ways via SyncTeX.
 // Like the popup, edits are a buffer: Ctrl+Enter or Apply writes the whole
 // file (guarded: 409 if it changed meanwhile); nothing is written otherwise.
+import { markText, clearMarks, syncLayer, refreshConflict } from './editor.js';
+import { mergeParagraphs, resolveMine, text as mergedText } from './merge.js';
+
 const tv = window.texview;
 const $ = (id) => document.getElementById(id);
 const viewer = $('viewer');
 const ui = {
   source: $('source'), file: $('src-file'), state: $('src-state'), apply: $('src-apply'),
   hintApply: $('src-hint-apply'), warn: $('src-warn'), text: $('src-text'), gutter: $('src-gutter'),
-  pdfBtn: $('view-pdf'), srcBtn: $('view-src'),
+  pdfBtn: $('view-pdf'), srcBtn: $('view-src'), hl: $('src-hl'), msg: $('src-msg'),
+  compare: $('src-compare'), cmpLabel: $('src-cmp-label'), cmpText: $('src-cmp-text'),
+  keep: $('src-keep'), take: $('src-take'), combine: $('src-combine'),
 };
 const BOM = '﻿';
 
@@ -20,7 +25,9 @@ const st = {
   initial: '',     // text matching the file (without BOM)
   applied: false,  // the latest apply succeeded and nothing typed since
   busy: false,
-  stale: false,    // the file changed outside while there were edits here
+  // fields shared with the popup's marking helpers (editor.js)
+  ta: ui.text, hlLayer: ui.hl, markTimer: 0, compareLabel: ui.cmpLabel, compareText: ui.cmpText,
+  compareMerge: null,
 };
 
 async function postJSON(path, body) {
@@ -122,8 +129,9 @@ async function load(file, keepView) {
   st.block = r.data.block;
   st.bom = st.block.text.startsWith(BOM);
   st.initial = st.bom ? st.block.text.slice(1) : st.block.text;
-  st.stale = false;
   if (!(keepView && same)) st.applied = false;
+  hideCompare();
+  setMsg('');
   ui.text.value = st.initial;
   if (![...ui.file.options].some((o) => o.value === st.file)) await loadFiles();
   ui.file.value = st.file;
@@ -137,6 +145,7 @@ async function load(file, keepView) {
 }
 
 async function apply() {
+  if (mustSettle()) return false;
   if (!dirty() || st.busy) return dirty() ? false : true;
   st.busy = true;
   render();
@@ -152,6 +161,7 @@ async function apply() {
       st.block = { start: 1, end: Math.max(1, written.split('\n').length), text: written === BOM ? '' : written };
       st.applied = true;
       hideWarn();
+      setMsg('');
       return true;
     }
     if (r.status === 409) {
@@ -192,6 +202,7 @@ function hideWarn() { ui.warn.hidden = true; ui.warn.textContent = ''; }
 // guard runs then() now if there are no unapplied edits; otherwise it asks
 // first: apply and go on, drop them and go on, or stay.
 function guard(what, then) {
+  if (mustSettle()) return;
   if (!dirty()) return then();
   flashHint();
   showWarn(`Unapplied edits in ${st.file}.`, [
@@ -265,8 +276,17 @@ function setMode(mode) {
 
 ui.srcBtn.addEventListener('click', showSource);
 ui.pdfBtn.addEventListener('click', showPDF);
-ui.text.addEventListener('input', () => { updateGutter(); render(); });
-ui.text.addEventListener('scroll', () => { ui.gutter.scrollTop = ui.text.scrollTop; });
+let refreshTimer = 0;
+ui.text.addEventListener('input', () => {
+  updateGutter();
+  render();
+  if (!ui.hl.hidden && !conflictOpen()) clearMarks(st); // offsets no longer match
+  if (conflictOpen() && !refreshTimer) {
+    refreshTimer = setTimeout(() => { refreshTimer = 0; if (conflictOpen()) refreshConflict(st); }, 150);
+  }
+});
+ui.text.addEventListener('scroll', () => { ui.gutter.scrollTop = ui.text.scrollTop; syncLayer(st); });
+new ResizeObserver(() => syncLayer(st)).observe(ui.text);
 ui.text.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); apply(); }
   else if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -289,13 +309,146 @@ ui.file.addEventListener('change', () => {
   });
 });
 
-// After each build (a save from here, the popup, Claude or another editor),
-// pick up the file again if there is nothing unapplied here.
-tv.buildListeners.push(() => {
-  if (st.mode !== 'source' || !st.file || st.busy) return;
-  if (dirty()) { st.stale = true; return; }
-  load(st.file, true).catch(() => {});
+// ---------- outside changes (Claude, the popup, another editor) ----------
+
+const THEIRS = 'version now in the file';
+
+function setMsg(text, warn) {
+  ui.msg.hidden = !text;
+  ui.msg.textContent = text;
+  ui.msg.className = warn ? 'warn' : '';
+}
+
+const conflictOpen = () => !ui.compare.hidden;
+
+// mustSettle: while a clash is open, Apply, switching file or view and the
+// problem links do nothing; the three ways to settle it flash instead.
+function mustSettle() {
+  if (!conflictOpen()) return false;
+  for (const b of [ui.keep, ui.take, ui.combine]) {
+    b.classList.remove('pp-settle');
+    void b.offsetWidth; // restart the animation
+    b.classList.add('pp-settle');
+  }
+  return true;
+}
+for (const b of [ui.keep, ui.take, ui.combine]) {
+  b.addEventListener('animationend', () => b.classList.remove('pp-settle'));
+}
+
+// showCompare opens (or refreshes) the file's version under the editor, the
+// clashing lines tinted in both (yours red, the file's green), everything
+// flashing so a new version never slips in unnoticed.
+function showCompare() {
+  const opening = !conflictOpen();
+  ui.compare.hidden = false;
+  ui.source.classList.add('src-conflict');
+  refreshConflict(st);
+  syncLayer(st);
+  for (const [box, cls] of [[ui.compare, 'pp-updated'], [ui.hl, 'pp-cf-pulse'], [ui.cmpText, 'pp-cf-pulse']]) {
+    box.classList.remove(cls);
+    void box.offsetWidth;
+    box.classList.add(cls);
+  }
+  const first = ui.cmpText.querySelector('.pp-cf-line');
+  if (first) {
+    const b = ui.cmpText.getBoundingClientRect(), n = first.getBoundingClientRect();
+    if (opening || n.bottom < b.top || n.top > b.bottom) ui.cmpText.scrollTop += n.top - b.top - 20;
+  }
+  const mark = ui.hl.querySelector('.pp-cf-line');
+  if (opening && mark) {
+    ui.text.scrollTop = Math.max(0, mark.offsetTop - ui.text.clientHeight / 3);
+    syncLayer(st);
+  }
+}
+
+function hideCompare() {
+  if (!conflictOpen()) return;
+  ui.compare.hidden = true;
+  ui.source.classList.remove('src-conflict');
+  st.compareMerge = null;
+  clearMarks(st);
+}
+
+ui.keep.addEventListener('click', () => {
+  hideCompare();
+  setMsg('Keeping your version of the conflicting paragraphs. Apply to save.');
+  ui.text.focus();
 });
+ui.take.addEventListener('click', () => {
+  ui.text.value = st.initial;
+  hideCompare();
+  updateGutter();
+  render();
+  setMsg('Using the version in the file.');
+  ui.text.focus();
+});
+ui.combine.addEventListener('click', () => {
+  ui.text.value = mergedText(st.compareMerge.hunks, THEIRS);
+  hideCompare();
+  updateGutter();
+  render();
+  setMsg('Both versions are in the editor between “% <<<<<<<” and “% >>>>>>>” lines. Tidy up, then Apply.');
+  ui.text.focus();
+});
+
+// follow picks up the file after each build (a save from here, the popup,
+// Claude or another editor). With nothing unapplied it shows the new text,
+// changed words marked. With unapplied edits, the file's changes to other
+// paragraphs are merged in (marked); a paragraph both changed is a clash,
+// shown side by side until settled.
+let following = false;
+async function follow() {
+  if (st.mode !== 'source' || !st.file || st.busy || following) return;
+  following = true;
+  try {
+    const r = await postJSON('/file', { file: st.file });
+    if (r.status !== 200 || r.data.file !== st.file || st.busy) return;
+    const bom = r.data.block.text.startsWith(BOM);
+    const theirs = bom ? r.data.block.text.slice(1) : r.data.block.text;
+    if (theirs === st.initial) return; // nothing new (e.g. our own Apply)
+    const base = st.initial, mine = ui.text.value;
+    const top = ui.text.scrollTop, left = ui.text.scrollLeft;
+    const caret = ui.text.selectionStart;
+    st.block = r.data.block;
+    st.bom = bom;
+    st.initial = theirs;
+    st.applied = false;
+    const put = (v) => {
+      ui.text.value = v;
+      ui.text.scrollTop = top;
+      ui.text.scrollLeft = left;
+      const c = Math.min(caret, v.length);
+      ui.text.setSelectionRange(c, c);
+    };
+    if (mine === base && !conflictOpen()) {
+      put(theirs);
+      markText(st, mine, theirs);
+      setMsg('The file changed (for example by Claude); the changes are marked.');
+    } else {
+      const m = mergeParagraphs(base, mine, theirs);
+      put(resolveMine(m.hunks));
+      if (conflictOpen()) {
+        showCompare();
+        setMsg('The file changed again: its version is updated below and the conflicts are recomputed against your text.', true);
+      } else if (m.clean) {
+        markText(st, mine, ui.text.value);
+        setMsg('The file changed in other paragraphs; those changes are merged into your edits (marked). Apply to save both.');
+      } else {
+        showCompare();
+        setMsg('The file changed a paragraph you are editing (marked in both). Edit yours, or choose below; Apply waits until then.', true);
+      }
+    }
+    hideWarn();
+    updateGutter();
+    render();
+  } catch {
+    // keep what is shown; the next build tries again
+  } finally {
+    following = false;
+  }
+}
+tv.buildListeners.push(() => { follow(); });
 
 render();
 

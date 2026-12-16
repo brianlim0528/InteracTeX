@@ -256,3 +256,16 @@ body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fi
   0%, 40% { background: #d6e4ff; border-color: #2f6fdb; box-shadow: 0 0 0 3px #8fb2f5; }
   100% { box-shadow: 0 0 0 3px transparent; }
 }
+
+/* source view: marks layer behind the editor, laid out exactly like it */
+#src-editor { position: relative; background: #fff; }
+#src-text { position: relative; z-index: 1; background: transparent; }
+#src-hl { padding: 6px 10px; font: inherit; white-space: pre; tab-size: 4; }
+#src-msg { flex: none; padding: 4px 10px; font-size: 12px; color: #555; background: #fafafa; border-top: 1px solid #eee; }
+#src-msg.warn { color: #9a5b00; background: #fff8e6; }
+#src-msg[hidden] { display: none; }
+/* while a clash is open the editor and the file's version share the view */
+#source.src-conflict #src-editor { flex: 1 1 0; }
+#src-compare { flex: 1 1 0; min-height: 0; margin: 4px 8px 8px; }
+#src-compare[hidden] { display: none; }
+#src-compare .pp-cmp-text { flex: 1; min-height: 0; max-height: none; white-space: pre; word-break: normal; font: 13px/18px ui-monospace, Consolas, monospace; tab-size: 4; padding: 6px 10px; }

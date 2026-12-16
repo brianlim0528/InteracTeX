@@ -36,7 +36,11 @@ const same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
 // the stretch is a conflict. Returns {clean, hunks}: hunks are
 // {ok: lines} or {mine: lines, theirs: lines}.
 export function merge3(base, mine, theirs) {
-  const b = base.split('\n'), x = mine.split('\n'), y = theirs.split('\n');
+  return merge3Units(base.split('\n'), mine.split('\n'), theirs.split('\n'));
+}
+
+// merge3Units is merge3 over any units (lines, or paragraphs: mergeParagraphs).
+function merge3Units(b, x, y) {
   const mx = match(b, x), my = match(b, y);
   const hunks = [];
   let clean = true;
@@ -176,4 +180,57 @@ export function openConflicts(mine, theirs) {
     hunks.push({ mine: cx, theirs: cy });
   }
   return { clean: !hunks.some((h) => !h.ok), hunks };
+}
+
+// paragraphs splits text into units for a paragraph-level merge: each run of
+// non-blank lines is one unit (its lines joined by \n) and each blank line is
+// a unit of its own, so joining the units with \n gives the text back. Blank
+// lines inside display math (\[ … \], $$ … $$) do not split, as in the
+// helper's paragraph finder (edit.BlockAt).
+export function paragraphs(text) {
+  const lines = text.split('\n');
+  const inMath = displayMath(lines);
+  const out = [];
+  let cur = null;
+  lines.forEach((l, i) => {
+    if (!inMath[i] && l.trim() === '') { if (cur) out.push(cur.join('\n')); cur = null; out.push(l); return; }
+    (cur ||= []).push(l);
+  });
+  if (cur) out.push(cur.join('\n'));
+  return out;
+}
+
+// displayMath mirrors edit.displayMath in the helper: per line, whether it
+// lies inside \[ … \] or $$ … $$ opened on an earlier line.
+function displayMath(lines) {
+  const inside = lines.map(() => false);
+  let open = -1, dollar = false;
+  lines.forEach((l, i) => {
+    if (open >= 0 && i > open) inside[i] = true;
+    for (let j = 0; j < l.length; j++) {
+      const c = l[j];
+      if (c === '\\' && j + 1 < l.length) {
+        const n = l[j + 1];
+        if (n === '[' && open < 0) { open = i; dollar = false; }
+        else if (n === ']' && open >= 0 && !dollar) { inside[i] = false; open = -1; }
+        j++;
+        continue;
+      }
+      if (c === '%') break;
+      if (c === '$' && l[j + 1] === '$') {
+        if (open < 0) { open = i; dollar = true; } else if (dollar) { inside[i] = false; open = -1; }
+        j++;
+      }
+    }
+    if (open >= 0 && i - open > 40) { for (let k = open + 1; k <= i; k++) inside[k] = false; open = -1; }
+  });
+  return inside;
+}
+
+// mergeParagraphs merges like merge3 but by paragraph: changes in different
+// paragraphs combine; both sides changing the same paragraph (even on
+// different lines) is a clash. Hunks hold paragraphs, so resolveMine and
+// text work on them as on lines.
+export function mergeParagraphs(base, mine, theirs) {
+  return merge3Units(paragraphs(base), paragraphs(mine), paragraphs(theirs));
 }

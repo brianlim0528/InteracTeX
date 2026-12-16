@@ -49,6 +49,11 @@ beside the chat.
   PDF, whoever changed it (‹ › step through them). Edits there work
   like the popup: **Ctrl+Enter** or **Apply** writes the file ("✓ Applied");
   switching away with unapplied edits asks whether to apply or discard them.
+  Outside edits are followed like in the popup, but by paragraph: with nothing
+  unapplied the new text is shown with the changes marked; with unapplied
+  edits, changes to other paragraphs are merged in (marked), and a paragraph
+  you both changed opens the file's version below the editor (Keep mine /
+  Take file's / Combine; Apply and switching wait until it is settled).
 - **Errors stay visible.** A failed build shows a red bar with the problems
   (click one to edit that line) and keeps the last good PDF on screen.
 

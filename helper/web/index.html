@@ -11,17 +11,17 @@
 <body>
 <header id="toolbar">
   <span id="spinner" class="spinner" hidden title="Compiling"></span>
-  <span id="state">Connecting…</span>
+  <span id="state">Connectingâ¦</span>
   <span class="grow"></span>
   <span id="view-switch" role="group" aria-label="View">
     <button id="view-pdf" class="on" title="Show the PDF (keeps your place)">PDF</button><button id="view-src" title="Show the .tex source (keeps your place)">TeX</button>
   </span>
   <span id="changes" hidden>
-    <button id="chg-prev" title="Previous change">‹</button>
+    <button id="chg-prev" title="Previous change">â¹</button>
     <span id="chg-label"></span>
-    <button id="chg-next" title="Next change">›</button>
+    <button id="chg-next" title="Next change">âº</button>
   </span>
-  <button id="zoom-out" title="Zoom out">−</button>
+  <button id="zoom-out" title="Zoom out">â</button>
   <button id="zoom-fit" title="Fit width">Fit</button>
   <button id="zoom-in" title="Zoom in">+</button>
   <select id="engine" title="LaTeX engine">
@@ -50,7 +50,18 @@
   <div id="src-warn" hidden></div>
   <div id="src-editor">
     <pre id="src-gutter" aria-hidden="true"></pre>
+    <div id="src-hl" class="pp-hl" hidden></div>
     <textarea id="src-text" wrap="off" spellcheck="false"></textarea>
+  </div>
+  <div id="src-msg" hidden></div>
+  <div id="src-compare" class="pp-compare" hidden>
+    <div id="src-cmp-label" class="pp-label"></div>
+    <div id="src-cmp-text" class="pp-cmp-text"></div>
+    <div class="pp-cmp-actions">
+      <button id="src-keep" title="Keep your text where it clashes (the file’s other changes stay merged in)">Keep mine</button>
+      <button id="src-take" title="Drop your edits and use the version in the file">Take file’s</button>
+      <button id="src-combine" title="Put both versions in the editor, marked with % comment lines, to tidy up">Combine</button>
+    </div>
   </div>
 </section>
 </div>

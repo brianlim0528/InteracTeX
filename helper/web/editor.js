@@ -322,6 +322,7 @@ function syncLayer(st) {
   layer.style.width = `${ta.clientWidth}px`;
   layer.style.height = `${ta.clientHeight}px`;
   layer.scrollTop = ta.scrollTop;
+  layer.scrollLeft = ta.scrollLeft;
 }
 
 function flash(st) {
@@ -862,3 +863,7 @@ window.openEditor = tv.openEditor;
 // (compiling) and again when the build finishes.
 tv.statusListeners.push((s) => { if (current && s.state === 'compiling') track(current); });
 tv.buildListeners.push(() => { if (current) track(current); });
+
+// Shared with the source view (source.js), which keeps the same fields on its
+// own state: ta, hlLayer, markTimer, initial, compareLabel, compareText.
+export { markText, clearMarks, syncLayer, refreshConflict };
