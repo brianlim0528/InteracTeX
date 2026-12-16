@@ -1,4 +1,4 @@
-// texview click-to-edit popup: double-click the PDF -> SyncTeX reverse search ->
+// InteracTeX click-to-edit popup: double-click the PDF -> SyncTeX reverse search ->
 // edit that source block in place -> guarded save (409 = file changed).
 import { latexToHTML, MATH_ENVS } from './preview.js';
 import { merge3, text as mergedText, wordChanges, resolveMine, conflictLines, openConflicts } from './merge.js';
@@ -56,7 +56,7 @@ async function lookup(target) {
     ? await postJSON('/reverse', { page: target.page, x: target.x, y: target.y })
     : await postJSON('/block', { file: target.file, line: target.line });
   if (r.status === 200) return r.data;
-  if (r.status === 403) throw new Error('That text comes from a file outside the project folder, which texview cannot edit.');
+  if (r.status === 403) throw new Error('That text comes from a file outside the project folder, which InteracTeX cannot edit.');
   if (r.status === 404) throw new Error('No source found at that spot.');
   if (r.status === 503) throw new Error('No PDF yet; wait for the build to finish.');
   throw new Error((r.data && r.data.error) || `HTTP ${r.status}`);
@@ -519,7 +519,7 @@ function renderPreview(st) {
         window.renderMathInElement(m, { delimiters: DELIMITERS, throwOnError: false });
       }
     } catch (e) {
-      console.error('texview preview:', e);
+      console.error('interactex preview:', e);
     }
   }
 }
@@ -898,7 +898,7 @@ async function open(target) {
     if (current !== st) return;
     st.ta.hidden = true;
     st.saveBtn.disabled = true;
-    st.loc.textContent = 'texview';
+    st.loc.textContent = 'InteracTeX';
     setMsg(st, e.message, 'err');
   }
   root.hidden = false;

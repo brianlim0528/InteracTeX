@@ -734,3 +734,42 @@ func TestPickSwitchesSession(t *testing.T) {
 		t.Fatalf("new stream: %q", l)
 	}
 }
+
+func TestLinkOpensAnotherBrowserOnce(t *testing.T) {
+	e := setup(t)
+	r := e.post(t, "/link", map[string]any{})
+	var d struct{ URL string }
+	json.NewDecoder(r.Body).Decode(&d)
+	i := strings.Index(d.URL, "/open?t=")
+	if r.StatusCode != 200 || i < 0 {
+		t.Fatalf("link: %d %q", r.StatusCode, d.URL)
+	}
+	path := d.URL[i:]
+	// A browser that never had the start token signs in with the link...
+	if r := e.do(t, "GET", path, "", nil); r.StatusCode != http.StatusFound || !strings.Contains(r.Header.Get("Set-Cookie"), "texview_") {
+		t.Fatalf("first use: %d %q", r.StatusCode, r.Header.Get("Set-Cookie"))
+	}
+	// ...once.
+	if r := e.do(t, "GET", path, "", nil); r.StatusCode != 403 {
+		t.Fatalf("second use: %d", r.StatusCode)
+	}
+	// The start token still works for its own first browser.
+	if r := e.do(t, "GET", "/open?t="+token, "", nil); r.StatusCode != http.StatusFound {
+		t.Fatalf("start token: %d", r.StatusCode)
+	}
+	// Without the cookie or token header, no link is handed out.
+	if r := e.do(t, "POST", "/link", "{}", nil); r.StatusCode != 403 {
+		t.Fatalf("unauthorized link: %d", r.StatusCode)
+	}
+}
+
+func TestBrowserOpensDefaultBrowser(t *testing.T) {
+	e := setup(t)
+	var got string
+	old := openURL
+	openURL = func(_ context.Context, u string) error { got = u; return nil }
+	defer func() { openURL = old }()
+	if r := e.post(t, "/browser", map[string]any{}); r.StatusCode != 200 || !strings.Contains(got, "/open?t=") {
+		t.Fatalf("browser: %d, opened %q", r.StatusCode, got)
+	}
+}

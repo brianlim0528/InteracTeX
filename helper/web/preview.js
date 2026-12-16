@@ -1,4 +1,4 @@
-// texview popup preview: turns a LaTeX snippet into HTML that reads roughly
+// InteracTeX popup preview: turns a LaTeX snippet into HTML that reads roughly
 // like the PDF. Math is left as LaTeX for KaTeX auto-render; the rest gets a
 // small, safe subset of text-mode LaTeX. All source text is HTML-escaped
 // before any markup is added, so the result is safe to assign to innerHTML.

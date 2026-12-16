@@ -381,3 +381,6 @@ button.primary.apply-flash { animation: apply-flash 1.6s ease-out; }
 }
 #open-file.blocked svg { filter: grayscale(1); opacity: .45; }
 #open-file.blocked:hover { background: none; border-color: transparent; cursor: not-allowed; }
+#open-browser svg { fill: none; stroke: #555; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* hover labels of the right-most controls open towards the left */
+.tip-end[data-tip]:hover::after { left: auto; right: 0; }

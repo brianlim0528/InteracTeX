@@ -29,7 +29,7 @@ const Version = "0.1.0"
 // run starts the helper: it prints one JSON line with the viewer URL, then
 // serves until stdin reaches EOF (the mod closes it) or a signal arrives.
 func run(args []string, stdin io.Reader, stdout io.Writer) int {
-	fs := flag.NewFlagSet("texview", flag.ContinueOnError)
+	fs := flag.NewFlagSet("interactex", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	mainFile := fs.String("main", "", "path to the main .tex file")
 	engine := fs.String("engine", "", "default LaTeX engine (pdflatex, xelatex, lualatex)")
@@ -38,29 +38,29 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 		return 2
 	}
 	if *version {
-		fmt.Fprintf(stdout, "texview %s\n", Version)
+		fmt.Fprintf(stdout, "interactex %s\n", Version)
 		return 0
 	}
 	if *mainFile == "" {
-		fmt.Fprintln(os.Stderr, "texview: --main <file.tex> is required")
+		fmt.Fprintln(os.Stderr, "interactex: --main <file.tex> is required")
 		return 2
 	}
 	p, err := project.Open(*mainFile)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "texview:", err)
+		fmt.Fprintln(os.Stderr, "interactex:", err)
 		return 1
 	}
 
 	tok := make([]byte, 32)
 	if _, err := rand.Read(tok); err != nil {
-		fmt.Fprintln(os.Stderr, "texview:", err)
+		fmt.Fprintln(os.Stderr, "interactex:", err)
 		return 1
 	}
 	token := hex.EncodeToString(tok)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "texview:", err)
+		fmt.Fprintln(os.Stderr, "interactex:", err)
 		return 1
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

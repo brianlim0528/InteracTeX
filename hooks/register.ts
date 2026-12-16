@@ -1,7 +1,9 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-// texview mod: `/texview <file.tex>` starts the Go helper for that file and
-// opens its viewer in the desktop app's Browser pane; `/texview stop` ends
+// InteracTeX mod: `/interactex <file.tex>` (or Claude, through the open tool)
+// starts the Go helper for that file and opens its viewer in the desktop
+// app's Browser pane, or answers a link for any browser where there is no
+// pane; `/interactex stop` (or the stop tool) ends
 // the helpers. Edits Claude makes to .tex/.bib files are reported to the
 // helper (/hint) so their highlights are tinted "Claude".
 
@@ -19,7 +21,11 @@ type Helper = {
 }
 
 const ENGINES = ['pdflatex', 'xelatex', 'lualatex']
-const USAGE = 'Usage: /texview <file.tex> to open the live PDF viewer, /texview stop to close it.'
+const NAME = 'interactex' // the plugin, command and binary name
+const DISPLAY = 'InteracTeX'
+// The autoOpen setting's value that lets Claude open a viewer on its own.
+const AUTO_ON = 'when I work on a LaTeX document'
+const USAGE = `Usage: /${NAME} <file.tex> to open the live PDF viewer, /${NAME} stop to close it.`
 const START_TIMEOUT_MS = 20000
 const STOP_WAIT_MS = 3000
 
@@ -27,7 +33,7 @@ const STOP_WAIT_MS = 3000
 const helpers = new Map<string, Helper>()
 // The file a user typed (normalised) -> the resolved main it led to.
 const aliases = new Map<string, string>()
-// Starts in flight, by typed file, so a quick second /texview waits for it.
+// Starts in flight, by typed file, so a quick second /interactex waits for it.
 const pending = new Map<string, Promise<{ h: Helper; isReused: boolean }>>()
 let binary: string | undefined
 let isWindows = false
@@ -109,8 +115,8 @@ async function pickBinary($: $): Promise<string> {
     if (goarch !== 'arm64') goarch = 'amd64' // runs under Rosetta
   }
   const target = `${goos}-${goarch}`
-  unsupported = SHIPPED.includes(target) ? '' : `texview has no binary for ${goos}/${goarch} yet.`
-  return joinPath(joinPath($.plugin.root, 'bin'), `texview-${target}${goos === 'windows' ? '.exe' : ''}`)
+  unsupported = SHIPPED.includes(target) ? '' : `${DISPLAY} has no binary for ${goos}/${goarch} yet.`
+  return joinPath(joinPath($.plugin.root, 'bin'), `${NAME}-${target}${goos === 'windows' ? '.exe' : ''}`)
 }
 
 // readFirstLine reads the child's output until stdout holds a full line.
@@ -277,60 +283,182 @@ async function ensure($: $, typed: string, engine: string): Promise<{ h: Helper;
   }
 }
 
-async function view($: $, typed: string, engine: string) {
+// helperPost calls one of the helper's own routes (signed with its token).
+async function helperPost($: $, h: Helper, route: string, body: unknown = {}): Promise<Record<string, unknown> | undefined> {
+  try {
+    const r = await $.http.fetch(`http://127.0.0.1:${h.port}${route}`, {
+      method: 'POST',
+      headers: { 'X-Texview-Token': h.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      timeoutMs: 5000,
+    })
+    return r.ok ? (JSON.parse(r.text) as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// freshLink is a new one-time link to the viewer: each browser needs its
+// own, as the first one signs in with the start link.
+async function freshLink($: $, h: Helper): Promise<string> {
+  const d = await helperPost($, h, '/link')
+  return typeof d?.url === 'string' ? d.url : h.url
+}
+
+type Where = 'pane' | 'browser'
+
+// view starts (or reuses) the viewer for a file and shows it: in the
+// desktop app's Browser pane, or in the system's default browser; where there
+// is no pane (a terminal) it answers a link for any browser. It answers
+// what to tell the person.
+async function view($: $, typed: string, engine: string, where: Where = 'pane'): Promise<{ text: string; url?: string }> {
   const { h, isReused } = await ensure($, typed, engine)
-  const main = h.main
-  const name = basename(main)
-  if (await openViewer($, h.url)) {
+  const name = basename(h.main)
+  const verb = isReused ? 'reopened' : 'showing'
+  if (where === 'pane' && (await openViewer($, isReused ? await freshLink($, h) : h.url))) {
     return {
-      text: `texview: ${isReused ? 'reopened' : 'showing'} ${name} in the Browser pane. ` +
-        'If it is hidden, press Ctrl+Shift+B (Cmd+Shift+B on a Mac). /texview stop closes it.',
+      text: `${DISPLAY}: ${verb} ${name} in the Browser pane. If it is hidden, press Ctrl+Shift+B (Cmd+Shift+B on a Mac). ` +
+        `/${NAME} stop closes it.`,
     }
   }
-  return {
-    text: `texview: the viewer for ${name} is running, but the Browser pane could not be opened automatically. Claude can open it for you; the link works once, so if the page says "token already used", run /texview again.`,
-    context: [
-      `The texview viewer for ${main} is running. Open it for the user in the built-in Browser pane ` +
-        `by calling mcp__Claude_Browser__preview_start with url "${h.url}". ` +
-        'If that tool is not available, tell the user to open that link in the Browser pane themselves. ' +
-        'The link is single-use and works in the built-in Browser pane (which keeps the login cookie); ' +
-        'if the page says "token already used", run /texview again.',
-    ],
+  // No pane here (a terminal): hand out a link, and open a browser only when asked.
+  const opened = where === 'browser' ? await helperPost($, h, '/browser') : undefined
+  if (typeof opened?.url === 'string') {
+    return { text: `${DISPLAY}: ${verb} ${name} in your default browser. /${NAME} stop closes it.`, url: opened.url }
   }
+  const url = await freshLink($, h)
+  return {
+    text: `${DISPLAY}: the viewer for ${name} is running. Open this link in a browser (it works once; ` +
+      `run /${NAME} ${name} again for a new one): ${url}`,
+    url,
+  }
+}
+
+// stopViewers stops the viewer for one main file (or a file it includes), or
+// all of them; it answers what to tell the person.
+async function stopViewers($: $, file?: string): Promise<string> {
+  let all = [...helpers.values()].filter((h) => h.isAlive)
+  if (file) {
+    const key = norm(file)
+    all = all.filter((h) => norm(h.main) === key || key.startsWith(h.root + '/') || basename(h.main).toLowerCase() === basename(file).toLowerCase())
+  }
+  if (all.length === 0) return `${DISPLAY}: no viewer${file ? ` for ${file}` : ''} is running.`
+  await Promise.all(all.map((h) => stop($, h)))
+  return `${DISPLAY}: stopped ${all.length === 1 ? `the viewer for ${basename(all[0]!.main)}` : `${all.length} viewers`}.`
+}
+
+function running(): string {
+  const live = [...helpers.values()].filter((h) => h.isAlive)
+  return live.length ? `Viewers running: ${live.map((h) => h.main).join(', ')}.` : 'No viewer is running.'
 }
 
 export const register: Register = (on, options) => {
   const configured = String(options.engine ?? 'pdflatex').trim().toLowerCase()
   const engine = ENGINES.includes(configured) ? configured : 'pdflatex'
+  const autoOpen = String(options.autoOpen ?? '') === AUTO_ON
+
+  // resolveTex turns a typed or model-given path into an existing .tex file,
+  // or answers why not.
+  async function resolveTex($: $, arg: string): Promise<{ main?: string; error?: string }> {
+    if (binary === undefined) binary = await pickBinary($) // sets isWindows
+    if (unsupported) return { error: unsupported }
+    if (!/\.tex$/i.test(arg)) return { error: `${DISPLAY}: expected a .tex file. ${USAGE}` }
+    const main = isAbs(arg) ? arg : joinPath(await $.session.cwd(), arg)
+    if (!(await $.fs.exists(main))) return { error: `${DISPLAY}: File not found: ${main}` }
+    return { main }
+  }
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'texview',
-      description: 'Live PDF preview of a LaTeX file, with change highlights and click-to-edit',
+      name: NAME,
+      description: `${DISPLAY}: live PDF preview of a LaTeX file, with change highlights and click-to-edit`,
       argumentHint: '<file.tex> | stop',
+    })
+    // Tools, so Claude can open and close viewers without the person typing
+    // the command. When to open one on its own follows the autoOpen setting.
+    const when = autoOpen
+      ? 'The person turned on automatic opening: call it on your own as soon as you start working on a LaTeX document with them ' +
+        '(editing or writing its .tex files), unless a viewer for that document is already open.'
+      : 'Call it when the person asks to see, preview or render the PDF of a .tex document, or to edit it interactively; ' +
+        'do not open it on your own just because a .tex file is being edited.'
+    await $.tool.register({
+      name: 'open',
+      title: 'Open InteracTeX viewer',
+      description:
+        `Opens ${DISPLAY}, a live PDF viewer for a LaTeX document: it compiles the document on every save, highlights what changed, ` +
+        'and lets the person double-click the PDF to edit the source. Pass the main .tex file (the one with \\documentclass); ' +
+        'a chapter file with a "% !TEX root" line works too. In the desktop app it opens in the Browser pane; where there is none (a terminal) it answers ' +
+        'a one-time link to give the person, and where="browser" opens it in the system\'s default browser. Calling it again for an open document just shows it again. ' +
+        when,
+      whenToUse: autoOpen
+        ? 'When you start working on a LaTeX (.tex) document, or the person asks to see its PDF.'
+        : 'When the person asks to see/preview the PDF of a .tex file or to edit LaTeX interactively.',
+      searchHint: 'latex tex pdf preview viewer interactex',
+      isDeferred: false,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          file: { type: 'string', description: 'The main .tex file, absolute or relative to the working directory.' },
+          where: {
+            type: 'string',
+            enum: ['pane', 'browser'],
+            description: 'pane (default): the desktop app\'s Browser pane, or a link for any browser where there is none. browser: the system\'s default browser (Chrome, Edge, Safari...).',
+          },
+        },
+        required: ['file'],
+      },
+    })
+    await $.tool.register({
+      name: 'stop',
+      title: 'Stop InteracTeX viewer',
+      description:
+        `Closes ${DISPLAY} viewers: the one for the given .tex file, or all of them when no file is given. ` +
+        'Call it when the person asks to close or stop the PDF viewer, or is done with the document.',
+      searchHint: 'latex pdf viewer close stop interactex',
+      isDeferred: false,
+      inputSchema: {
+        type: 'object',
+        properties: { file: { type: 'string', description: 'The main .tex file whose viewer to close; leave out to close all.' } },
+      },
     })
     return next(e)
   })
 
-  on('command.run', { command: 'texview' }, async ($, e) => {
+  on('command.run', { command: NAME }, async ($, e) => {
     const arg = unquote(e.args)
-    if (!arg) return { text: USAGE }
-    if (binary === undefined) binary = await pickBinary($) // sets isWindows
-    if (arg === 'stop') {
-      const all = [...helpers.values()]
-      if (all.length === 0) return { text: 'texview: no viewer is running.' }
-      await Promise.all(all.map((h) => stop($, h)))
-      return { text: `texview: stopped ${all.length === 1 ? 'the viewer' : `${all.length} viewers`}.` }
-    }
-    if (unsupported) return { text: unsupported }
-    if (!/\.tex$/i.test(arg)) return { text: `texview: expected a .tex file. ${USAGE}` }
-    const main = isAbs(arg) ? arg : joinPath(await $.session.cwd(), arg)
-    if (!(await $.fs.exists(main))) return { text: `texview: File not found: ${main}` }
+    if (!arg) return { text: `${USAGE} ${running()}` }
+    if (arg === 'stop') return { text: await stopViewers($) }
+    const { main, error } = await resolveTex($, arg)
+    if (!main) return { text: error! }
     try {
       return await view($, main, engine)
     } catch (err) {
-      return { text: `texview: could not start the viewer: ${(err as Error).message}` }
+      return { text: `${DISPLAY}: could not start the viewer: ${(err as Error).message}` }
     }
+  })
+
+  on('tool.run', { tool: `mcp__${NAME}__open` }, async ($, e) => {
+    const args = e as unknown as { file?: unknown; where?: unknown }
+    const file = typeof args.file === 'string' ? unquote(args.file) : ''
+    if (!file) return { deny: 'Give the main .tex file to open.' }
+    const { main, error } = await resolveTex($, file)
+    if (!main) return { deny: error! }
+    try {
+      const r = await view($, main, engine, args.where === 'browser' ? 'browser' : 'pane')
+      const text = r.url && !/default browser/.test(r.text)
+        ? `${r.text}\nTell the person this link; it works once, in any browser.`
+        : r.text
+      return { result: { text, url: r.url ?? null }, content: [{ type: 'text', text }] }
+    } catch (err) {
+      return { deny: `${DISPLAY}: could not start the viewer: ${(err as Error).message}` }
+    }
+  })
+
+  on('tool.run', { tool: `mcp__${NAME}__stop` }, async ($, e) => {
+    const args = e as unknown as { file?: unknown }
+    const file = typeof args.file === 'string' && args.file ? unquote(args.file) : undefined
+    const text = await stopViewers($, file)
+    return { result: { text }, content: [{ type: 'text', text }] }
   })
 
   // Tell the helper which files Claude edited, so its highlights are tinted.

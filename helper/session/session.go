@@ -233,7 +233,7 @@ func (s *Session) setState(state string) {
 // debounced 300 ms; only one build runs at a time and changes during a
 // build queue exactly one more.
 func (s *Session) Run(ctx context.Context) {
-	if dir, err := os.MkdirTemp("", "texview-*"); err == nil {
+	if dir, err := os.MkdirTemp("", "interactex-*"); err == nil {
 		s.keptDir = dir
 		defer os.RemoveAll(dir)
 	}

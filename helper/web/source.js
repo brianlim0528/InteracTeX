@@ -1,4 +1,4 @@
-// texview source view: the toolbar's PDF / TeX switch swaps the PDF for an
+// InteracTeX source view: the toolbar's PDF / TeX switch swaps the PDF for an
 // editor of the .tex source, keeping your place both ways via SyncTeX.
 // Like the popup, edits are a buffer: Ctrl+Enter or Apply writes the whole
 // file (guarded: 409 if it changed meanwhile); nothing is written otherwise.

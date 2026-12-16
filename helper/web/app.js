@@ -1,4 +1,4 @@
-// texview viewer: renders the helper's PDF with PDF.js, reloads on each
+// InteracTeX viewer: renders the helper's PDF with PDF.js, reloads on each
 // build, draws fading change highlights and shows build problems.
 import * as pdfjsLib from './vendor/pdfjs/pdf.min.mjs';
 
@@ -98,7 +98,7 @@ async function markSinceNow() {
 
 // Run async steps (PDF loads, highlight drawing) strictly in order.
 function enqueue(fn) {
-  chain = chain.then(fn).catch((e) => console.error('texview:', e));
+  chain = chain.then(fn).catch((e) => console.error('interactex:', e));
   return chain;
 }
 
@@ -367,7 +367,7 @@ function renderState() {
   // Globe: is the viewer connected to the helper?
   const conn = status === 'disconnected' ? 'off' : status === 'connecting' ? 'wait' : 'on';
   ui.conn.className = `tb-ind conn-${conn}`;
-  const connTip = { on: 'texview connected', off: 'texview disconnected', wait: 'Connecting to texview…' }[conn];
+  const connTip = { on: 'InteracTeX connected', off: 'InteracTeX disconnected', wait: 'Connecting to InteracTeX…' }[conn];
   ui.conn.dataset.tip = connTip;
   ui.conn.setAttribute('aria-label', connTip);
   // Build: spinner while compiling (or before the first build), green check
@@ -389,7 +389,7 @@ function renderState() {
 
   if (status === 'nolatex') {
     showMessage(`<p><b>No LaTeX installation was found.</b></p>
-      <p>texview needs MiKTeX or TeX Live on your PATH.</p>
+      <p>InteracTeX needs MiKTeX or TeX Live on your PATH.</p>
       <p><a href="https://miktex.org/download" target="_blank" rel="noopener">Install MiKTeX</a>
       &nbsp;·&nbsp; <a href="https://www.tug.org/texlive/" target="_blank" rel="noopener">Install TeX Live</a></p>
       <p>Then restart the viewer.</p>`);
@@ -494,7 +494,7 @@ async function loadDoc() {
     const tip = others.length ? [`${d.main} (main)`, ...others].join('\n') : d.main;
     ui.docName.dataset.tip = tip;
     ui.docMore.dataset.tip = tip;
-    document.title = `${name} — texview`;
+    document.title = `${name} — InteracTeX`;
   } catch {
     // keep what is shown
   }
@@ -582,3 +582,15 @@ setInterval(() => {
   ui.openFile.classList.toggle('blocked', blocked);
   ui.openFile.dataset.tip = blocked ? 'Apply your edits first to open another file' : 'Open another main .tex file';
 }, 250);
+
+// Open in browser: the helper opens this viewer in the system's default
+// browser (Chrome, Edge, ...) with a fresh one-time link.
+$('open-browser').addEventListener('click', async () => {
+  try {
+    const res = await fetch('/browser', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+  } catch (e) {
+    ui.state.textContent = `Could not open a browser: ${e.message}`;
+  }
+});

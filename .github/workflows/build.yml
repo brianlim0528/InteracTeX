@@ -67,10 +67,10 @@ jobs:
           CGO_ENABLED: "0"
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
-        run: go build -trimpath -ldflags "-s -w" -o ../bin/texview-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} .
+        run: go build -trimpath -ldflags "-s -w" -o ../bin/interactex-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} .
       - uses: actions/upload-artifact@v4
         with:
-          name: texview-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: interactex-${{ matrix.goos }}-${{ matrix.goarch }}
           path: bin/*
 
   commit:
@@ -103,9 +103,9 @@ jobs:
             echo "helper changed on main since $GITHUB_SHA; leaving binaries to the newer run"
             exit 0
           fi
-          chmod +x bin/texview-*
+          chmod +x bin/interactex-*
           git add bin
-          git update-index --chmod=+x bin/texview-*
+          git update-index --chmod=+x bin/interactex-*
           if git diff --cached --quiet; then exit 0; fi
           git commit -m "build: binaries for ${GITHUB_SHA::7} [skip ci]"
           # main may have moved since this run started: rebase and retry once.

@@ -1,7 +1,7 @@
 {
-  "name": "texview",
+  "name": "interactex",
   "version": "0.1.0",
-  "description": "Live LaTeX PDF preview with change highlights and click-to-edit",
+  "description": "InteracTeX: live LaTeX PDF preview with change highlights and click-to-edit",
   "author": { "name": "brianlim0528" },
   "license": "MIT",
   "network": { "hosts": ["127.0.0.1"] },
@@ -12,6 +12,13 @@
       "options": ["pdflatex", "xelatex", "lualatex"],
       "default": "pdflatex",
       "description": "Default LaTeX engine"
+    },
+    "autoOpen": {
+      "type": "string",
+      "title": "Open the viewer",
+      "options": ["when I ask", "when I work on a LaTeX document"],
+      "default": "when I ask",
+      "description": "When Claude opens the InteracTeX viewer on its own: only when you ask, or as soon as it starts working on a LaTeX document with you"
     }
   }
 }

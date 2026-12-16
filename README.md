@@ -1,11 +1,12 @@
-# texview
+# InteracTeX
 
-Live LaTeX PDF preview for Claude Code Desktop. `/texview main.tex` compiles
-your document and shows the PDF in the desktop app's built-in Browser pane,
-beside the chat.
+Live, interactive LaTeX PDF preview for Claude Code. `/interactex main.tex`
+(or just asking Claude to show the PDF) compiles your document and shows the
+PDF in the desktop app's built-in Browser pane, beside the chat; in a terminal
+you get a link to open in any browser.
 
 - **Live reload.** Whenever a `.tex`, `.bib`, `.sty` or `.cls` file in the
-  project changes (edited by Claude, by you, or by another editor), texview
+  project changes (edited by Claude, by you, or by another editor), InteracTeX
   recompiles and refreshes the PDF, keeping your scroll position.
 - **Change highlights.** The regions that changed glow and fade out over
   about 10 seconds. Edits Claude made are tinted differently from other
@@ -17,7 +18,7 @@ beside the chat.
 - **Toolbar.** On the left: a folder button that opens your system's file
   dialog to switch to another main `.tex` file, the main file's name (with
   "(+N more)" for the files it `\input`s or `\include`s; hover to list them),
-  a globe that is green while the viewer is connected to texview (red when
+  a globe that is green while the viewer is connected to InteracTeX (red when
   not), and the build state: a spinner while compiling, a green check when
   the last build worked, a red X when it failed (click it for the problems).
   On the right: the change counter, the PDF / TeX switch, zoom (the middle
@@ -33,7 +34,7 @@ beside the chat.
   **Close** when nothing is unapplied) closes and drops anything not yet applied. Click the grey ▲ / ▼ lines above
   and below (the nearest text in that direction), or press Ctrl+↑ / Ctrl+↓, to
   move to the previous / next paragraph (apply first). Drag the
-  top bar to move the editor and its bottom-right corner to resize it; texview
+  top bar to move the editor and its bottom-right corner to resize it; InteracTeX
   remembers its width and position. Both the edit box and the file's version
   (below) show the file's line numbers.
 - **Outside edits while the editor is open.** If Claude (or anything else) changes
@@ -74,9 +75,11 @@ beside the chat.
 
 ## Requirements
 
-- Claude Code Desktop (the viewer opens in its Browser pane).
+- Claude Code: the desktop app (the viewer opens in its Browser pane) or a
+  terminal session (you get a link for any browser). The plugin needs a
+  recent Claude Code; update with `claude update` if it does not load.
 - A LaTeX distribution on your `PATH`: [MiKTeX](https://miktex.org/download)
-  or [TeX Live](https://www.tug.org/texlive/). texview runs `pdflatex`,
+  or [TeX Live](https://www.tug.org/texlive/). InteracTeX runs `pdflatex`,
   `xelatex` or `lualatex`, `bibtex`/`biber` and `synctex` directly.
   It does not use `latexmk`, so **MiKTeX users don't need Perl**.
 - Nothing else: the helper is a prebuilt binary in `bin/` for Windows (x64),
@@ -87,13 +90,13 @@ beside the chat.
 At the prompt of a Claude Code terminal session:
 
 ```
-/plugin install texview --marketplace brianlim0528/texview
+/plugin install interactex --marketplace brianlim0528/texview
 ```
 
 Answer `y` to add the marketplace, then pick a scope. From a shell:
 
 ```
-claude plugin install texview --marketplace brianlim0528/texview
+claude plugin install interactex --marketplace brianlim0528/texview
 ```
 
 In the desktop app, where `/plugin` does not run: click + next to the prompt
@@ -103,14 +106,26 @@ plugin.
 ## Usage
 
 ```
-/texview main.tex     open the live viewer for main.tex
-/texview stop         stop the viewer(s)
+/interactex main.tex     open the live viewer for main.tex
+/interactex stop         stop the viewer(s)
 ```
+
+- **Or ask Claude.** "Show me the PDF of main.tex" or "close the viewer":
+  the plugin gives Claude two tools, `open` and `stop`, and a skill that says
+  how to use them. With the setting **Open the viewer** = "when I work on a
+  LaTeX document", Claude opens it on its own as soon as it starts working on
+  a document with you (default: only when you ask).
+- **Several documents** each get their own viewer (one Browser pane tab each);
+  `/interactex stop` closes them all, and Claude can close one.
+- **Your own browser:** the arrow button at the right end of the viewer's
+  toolbar opens it in your default browser (Chrome, Edge, Safari...). In a
+  terminal session `/interactex main.tex` answers a link instead of opening
+  a pane; each link works once (run the command again for a new one).
 
 - The path is relative to the session's folder (or absolute). A
   `% !TEX root = ../main.tex` line at the top of the file you name is
   followed, so you can name a chapter file.
-- Running `/texview` again on the same file reopens the same viewer.
+- Running `/interactex` again on the same file reopens the same viewer.
   If the Browser pane is hidden, press Ctrl+Shift+B (Cmd+Shift+B on a Mac).
 - **Engine**, by precedence: the engine picker in the viewer's toolbar (for
   this session) > a `% !TEX program = xelatex` magic comment in the main
@@ -144,7 +159,7 @@ binaries into `bin/` on pushes to `main`. Locally:
 cd helper
 go test ./...
 go test -tags latex ./...   # needs a LaTeX installation
-go build -o ../bin/texview-windows-amd64.exe .
+go build -o ../bin/interactex-windows-amd64.exe .
 ```
 
 ## Releasing

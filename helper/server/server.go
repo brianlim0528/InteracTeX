@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -47,6 +48,7 @@ type server struct {
 
 	mu         sync.Mutex
 	openedOnce bool
+	links      map[string]bool // one-time links minted by /link (another browser)
 }
 
 // New returns the API handler. token is the per-run token: it is accepted
@@ -59,6 +61,7 @@ type Switcher func(main string) (*session.Session, error)
 func New(s *session.Session, b synctex.Bridge, token string, sw Switcher) http.Handler {
 	sv := &server{b: b, token: token, secret: randomHex(32), switchTo: sw}
 	sv.cur.Store(s)
+	sv.links = map[string]bool{}
 	ch := make(chan struct{})
 	sv.genCh.Store(&ch)
 	mux := http.NewServeMux()
@@ -85,6 +88,8 @@ func New(s *session.Session, b synctex.Bridge, token string, sw Switcher) http.H
 	authed.HandleFunc("POST /engine", sv.engine)
 	authed.HandleFunc("POST /hint", sv.hint)
 	authed.HandleFunc("POST /pick", sv.pick)
+	authed.HandleFunc("POST /link", sv.link)
+	authed.HandleFunc("POST /browser", sv.browser)
 	mux.Handle("/", sv.auth(authed))
 	return hostCheck(mux)
 }
@@ -167,13 +172,20 @@ func (sv *server) auth(next http.Handler) http.Handler {
 // open is the one-time bootstrap: the token sets an HttpOnly cookie and is
 // then spent. A browser that already holds the cookie may reopen the URL.
 func (sv *server) open(w http.ResponseWriter, r *http.Request) {
-	if !equal(r.URL.Query().Get("t"), sv.token) {
+	t := r.URL.Query().Get("t")
+	sv.mu.Lock()
+	minted := t != "" && sv.links[t]
+	delete(sv.links, t) // a minted link works once
+	sv.mu.Unlock()
+	if !minted && !equal(t, sv.token) {
 		jsonError(w, http.StatusForbidden, "bad token")
 		return
 	}
 	sv.mu.Lock()
-	first := !sv.openedOnce
-	sv.openedOnce = true
+	first := minted || !sv.openedOnce
+	if !minted {
+		sv.openedOnce = true
+	}
 	sv.mu.Unlock()
 	if !first && !sv.hasCookie(r) {
 		jsonError(w, http.StatusForbidden, "token already used")
@@ -667,4 +679,40 @@ func (sv *server) pick(w http.ResponseWriter, r *http.Request) {
 	old := sv.genCh.Swap(&next)
 	close(*old)
 	writeJSON(w, http.StatusOK, map[string]any{"main": s.Project().Main})
+}
+
+const maxLinks = 20
+
+// newLink mints a one-time link to this viewer, for opening it in another
+// browser (each browser needs its own sign-in cookie, and the start link is
+// spent by the first one).
+func (sv *server) newLink(r *http.Request) string {
+	t := randomHex(32)
+	sv.mu.Lock()
+	if len(sv.links) >= maxLinks { // unused links pile up only if nobody opens them
+		sv.links = map[string]bool{}
+	}
+	sv.links[t] = true
+	sv.mu.Unlock()
+	return "http://" + r.Host + "/open?t=" + t
+}
+
+// link answers {url}: a fresh one-time link (the mod's open tool and /texview
+// hand it out, for any browser).
+func (sv *server) link(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"url": sv.newLink(r)})
+}
+
+// openURL opens a URL in the system's default browser (tests replace it).
+var openURL = pick.OpenURL
+
+// browser opens this viewer in the system's default browser (the toolbar's
+// "Open in browser" button) and answers {url}.
+func (sv *server) browser(w http.ResponseWriter, r *http.Request) {
+	url := sv.newLink(r)
+	if err := openURL(context.Background(), url); err != nil {
+		jsonError(w, http.StatusInternalServerError, "could not open a browser: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": url})
 }

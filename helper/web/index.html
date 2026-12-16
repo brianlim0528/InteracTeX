@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>texview</title>
+<title>InteracTeX</title>
 <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
 <link rel="stylesheet" href="/static/vendor/pdfjs/text_layer.css">
 <link rel="stylesheet" href="/static/style.css">
@@ -14,7 +14,7 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path class="folder-back" d="M2.5 6A1.5 1.5 0 0 1 4 4.5h5.2l2 2.2H20A1.5 1.5 0 0 1 21.5 8.2V18a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18z"/><path class="folder-front" d="M2.5 9.5h19V18a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18z"/></svg>
   </button>
   <span id="doc"><span id="doc-name" data-tip=""><span id="doc-name-text"></span></span><span id="doc-more" data-tip="" hidden></span></span>
-  <span id="conn" class="tb-ind conn-wait" data-tip="Connecting to texview…" role="img" aria-label="Connecting to texview">
+  <span id="conn" class="tb-ind conn-wait" data-tip="Connecting to InteracTeX…" role="img" aria-label="Connecting to InteracTeX">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z"/></svg>
   </span>
   <span id="build" class="tb-ind" data-tip="Waiting for the first build…" role="img" aria-label="Waiting for the first build">
@@ -42,6 +42,9 @@
     <option value="xelatex">xelatex</option>
     <option value="lualatex">lualatex</option>
   </select>
+  <button id="open-browser" class="tb-icon tip-end" data-tip="Open this viewer in your browser" aria-label="Open this viewer in your browser">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>
+  </button>
 </header>
 <div id="errorbar" hidden>
   <button id="errorbar-toggle"></button>

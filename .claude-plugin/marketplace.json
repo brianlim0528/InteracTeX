@@ -1,12 +1,12 @@
 {
-  "name": "texview",
+  "name": "interactex",
   "owner": { "name": "brianlim0528" },
-  "metadata": { "description": "texview: live LaTeX PDF preview for Claude Code" },
+  "metadata": { "description": "InteracTeX: live LaTeX PDF preview for Claude Code" },
   "plugins": [
     {
-      "name": "texview",
+      "name": "interactex",
       "source": "./",
-      "description": "Live LaTeX PDF preview with change highlights and click-to-edit"
+      "description": "InteracTeX: live LaTeX PDF preview with change highlights and click-to-edit"
     }
   ]
 }

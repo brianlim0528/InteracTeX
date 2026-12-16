@@ -1,4 +1,4 @@
-// texview three-way line merge for the popup: when the file's text of a
+// InteracTeX three-way line merge for the popup: when the file's text of a
 // block changes while the popup holds unapplied edits, base is the text both
 // started from, mine the popup's text and theirs the file's new text.
 
