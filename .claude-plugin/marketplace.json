@@ -1,0 +1,12 @@
+{
+  "name": "texview",
+  "owner": { "name": "brianlim0528" },
+  "metadata": { "description": "texview: live LaTeX PDF preview for Claude Code" },
+  "plugins": [
+    {
+      "name": "texview",
+      "source": "./",
+      "description": "Live LaTeX PDF preview with change highlights and click-to-edit"
+    }
+  ]
+}

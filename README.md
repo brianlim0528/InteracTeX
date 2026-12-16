@@ -1,0 +1,111 @@
+# texview
+
+Live LaTeX PDF preview for Claude Code Desktop. `/texview main.tex` compiles
+your document and shows the PDF in the desktop app's built-in Browser pane,
+beside the chat.
+
+- **Live reload.** Whenever a `.tex`, `.bib`, `.sty` or `.cls` file in the
+  project changes (edited by Claude, by you, or by another editor), texview
+  recompiles and refreshes the PDF, keeping your scroll position.
+- **Change highlights.** The regions that changed glow and fade out over
+  about 10 seconds. Edits Claude made are tinted differently from other
+  edits. The toolbar's "N changes ‹ ›" jumps between them.
+- **Click to edit.** Click any spot in the PDF and a small editor opens right
+  there with the LaTeX for that paragraph or environment, plus an approximate
+  live preview (KaTeX for math). Save writes it back to the source file.
+  If the file changed meanwhile, nothing is overwritten: the popup says so and
+  lets you reload that part.
+- **Errors stay visible.** A failed build shows a red bar with the problems
+  (click one to edit that line) and keeps the last good PDF on screen.
+
+![texview showing a PDF with the click-to-edit popup](docs/screenshot.png)
+
+_(Screenshot placeholder: `docs/screenshot.png` is not in the repository yet.)_
+
+## Requirements
+
+- Claude Code Desktop (the viewer opens in its Browser pane).
+- A LaTeX distribution on your `PATH`: [MiKTeX](https://miktex.org/download)
+  or [TeX Live](https://www.tug.org/texlive/). texview runs `pdflatex`,
+  `xelatex` or `lualatex`, `bibtex`/`biber` and `synctex` directly.
+  It does not use `latexmk`, so **MiKTeX users don't need Perl**.
+- Nothing else: the helper is a prebuilt binary in `bin/` for Windows (x64),
+  macOS (Apple silicon and Intel) and Linux (x64). No Node, Python or Go.
+
+## Install
+
+At the prompt of a Claude Code terminal session:
+
+```
+/plugin install texview --marketplace brianlim0528/texview
+```
+
+Answer `y` to add the marketplace, then pick a scope. From a shell:
+
+```
+claude plugin install texview --marketplace brianlim0528/texview
+```
+
+In the desktop app, where `/plugin` does not run: click + next to the prompt
+box, then Plugins, Add marketplace with `brianlim0528/texview`, then Add
+plugin.
+
+## Usage
+
+```
+/texview main.tex     open the live viewer for main.tex
+/texview stop         stop the viewer(s)
+```
+
+- The path is relative to the session's folder (or absolute). A
+  `% !TEX root = ../main.tex` line at the top of the file you name is
+  followed, so you can name a chapter file.
+- Running `/texview` again on the same file reopens the same viewer.
+  If the Browser pane is hidden, press Ctrl+Shift+B (Cmd+Shift+B on a Mac).
+- **Engine**, by precedence: the engine picker in the viewer's toolbar (for
+  this session) > a `% !TEX program = xelatex` magic comment in the main
+  file > the plugin setting `engine` (in `/config`, or the install screen) >
+  `pdflatex`.
+- Build files (`.aux`, `.log`, `.synctex.gz`, the PDF) are written next to
+  your main file, as a normal LaTeX run would.
+- Click-to-edit works for files inside the project folder (the folder of the
+  main file). Files pulled in with `\input` from **outside the project folder
+  are not watched and cannot be edited** from the viewer.
+
+## Security
+
+- The helper listens on `127.0.0.1` only, on a random port, and checks the
+  `Host` header.
+- Each run has a random token. The viewer URL is a one-time link that sets an
+  HttpOnly, SameSite=Strict cookie; every request needs that cookie (or the
+  token header the plugin uses). Requests from other origins are refused.
+- The viewer can read and write only `.tex`, `.bib`, `.sty` and `.cls` files
+  inside the project folder, and a save only replaces text that is still
+  exactly what the popup loaded.
+- LaTeX runs **without** `-shell-escape`. A compile that hangs is killed
+  after 120 seconds.
+
+## Building the helper
+
+The Go source is in `helper/` (standard library only). CI builds the four
+binaries into `bin/` on pushes to `main`. Locally:
+
+```
+cd helper
+go test ./...
+go test -tags latex ./...   # needs a LaTeX installation
+go build -o ../bin/texview-windows-amd64.exe .
+```
+
+## Third-party licenses
+
+- [PDF.js](https://github.com/mozilla/pdf.js) 6.5.438, Apache-2.0
+  (`helper/web/vendor/pdfjs/LICENSE`).
+- [KaTeX](https://github.com/KaTeX/KaTeX) 0.19.1, MIT
+  (`helper/web/vendor/katex/LICENSE`).
+
+Versions, sources and checksums are in `helper/web/vendor/VENDOR.md`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
