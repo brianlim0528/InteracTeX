@@ -23,12 +23,16 @@ in their own colour.
   asks, or as soon as you start working on a LaTeX document with them. That
   follows a setting the person chose, so go by the description.
 - **reason:** `"asked"` (the default) when the person asked for the viewer;
-  `"auto"` when you open it on your own. An auto-opened viewer closes by itself
-  after 10 minutes with no window showing it; one the person asked for (or
-  opened with `/interactex`) stays until it is stopped or the session ends.
+  `"auto"` when you open it on your own. With no window showing it, an
+  auto-opened viewer closes by itself after 10 minutes, and one the person
+  asked for (or opened with `/interactex`) after 3 hours (both are settings).
+  An unwatched auto-opened viewer is reused for the next auto-opened
+  document instead of starting another.
 - **What is running:** `mcp__interactex__list` shows each viewer's file, who
   opened it and so how it ends, how long it has run, how many windows show it
-  and whether any of them hold unapplied edits.
+  and whether any of them hold unapplied edits. A viewer that closed itself
+  for idleness shows up once, marked closed, in the next list; tell the
+  person if it matters, and open it again if they still need it.
 - **Already open:** calling `open` again for the same document just shows it
   again (no second viewer). Different documents each get their own viewer.
 - **Close:** call `mcp__interactex__stop` with the main file to close that

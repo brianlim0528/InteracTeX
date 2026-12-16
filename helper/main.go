@@ -129,7 +129,11 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 		Handler: server.New(sess, bridge, token, server.Options{
 			Switch:   switchTo,
 			IdleExit: time.Duration(*idleExit * float64(time.Minute)),
-			OnIdle:   cancel,
+			OnIdle: func() {
+				// Tell the mod why this helper is going away (its list tool shows it once).
+				fmt.Fprintf(stdout, "{\"exit\":\"idle\",\"minutes\":%g}\n", *idleExit)
+				cancel()
+			},
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}

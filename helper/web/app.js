@@ -610,3 +610,28 @@ $('open-browser').addEventListener('click', async () => {
     ui.state.textContent = `Could not open a browser: ${e.message}`;
   }
 });
+
+// Save PDF (button or Ctrl+S, anywhere in the viewer): the helper shows the
+// system's "Save as" dialog and writes the PDF on screen there.
+async function savePDF() {
+  const btn = $('save-pdf');
+  if (btn.disabled) return; // its dialog is open
+  btn.disabled = true;
+  try {
+    const res = await fetch('/save-pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+    ui.state.textContent = d.path ? `Saved ${d.path}` : '';
+  } catch (e) {
+    ui.state.textContent = `Could not save the PDF: ${e.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+$('save-pdf').addEventListener('click', savePDF);
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's') {
+    e.preventDefault(); // not the browser's "save page"
+    savePDF();
+  }
+}, true);

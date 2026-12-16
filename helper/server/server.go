@@ -110,6 +110,8 @@ func New(s *session.Session, b synctex.Bridge, token string, opts Options) http.
 	authed.HandleFunc("GET /status", sv.statusRoute)
 	authed.HandleFunc("POST /idle", sv.idle)
 	authed.HandleFunc("POST /flash-apply", sv.flashApply)
+	authed.HandleFunc("POST /save-pdf", sv.savePDF)
+	authed.HandleFunc("POST /switch", sv.switchRoute)
 	mux.Handle("/", sv.auth(authed))
 	return hostCheck(mux)
 }
@@ -693,6 +695,11 @@ func (sv *server) pick(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"main": cur.Main, "same": true})
 		return
 	}
+	sv.doSwitch(w, path)
+}
+
+// doSwitch replaces the session with one for path and answers {main}.
+func (sv *server) doSwitch(w http.ResponseWriter, path string) {
 	s, err := sv.switchTo(path)
 	if err != nil {
 		jsonError(w, http.StatusBadRequest, err.Error())
@@ -703,7 +710,38 @@ func (sv *server) pick(w http.ResponseWriter, r *http.Request) {
 	next := make(chan struct{})
 	old := sv.genCh.Swap(&next)
 	close(*old)
+	sv.pages.restartIdle()
 	writeJSON(w, http.StatusOK, map[string]any{"main": s.Project().Main})
+}
+
+// switchRoute: the mod hands this viewer another main file (reusing an
+// automatic viewer nobody is watching instead of starting a new one). It is
+// refused while a page holds unapplied edits.
+func (sv *server) switchRoute(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Main string `json:"main"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if sv.switchTo == nil {
+		jsonError(w, http.StatusNotImplemented, "switching files is not available")
+		return
+	}
+	if !strings.EqualFold(filepath.Ext(req.Main), ".tex") || !filepath.IsAbs(req.Main) {
+		jsonError(w, http.StatusBadRequest, "not an absolute .tex path: "+req.Main)
+		return
+	}
+	if sv.pages.status().Unapplied > 0 {
+		jsonError(w, http.StatusConflict, "a viewer window holds unapplied edits")
+		return
+	}
+	if !sv.swMu.TryLock() {
+		jsonError(w, http.StatusConflict, "a file dialog is open")
+		return
+	}
+	defer sv.swMu.Unlock()
+	sv.doSwitch(w, req.Main)
 }
 
 const maxLinks = 20
@@ -740,4 +778,42 @@ func (sv *server) browser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"url": url})
+}
+
+// savePath shows the "Save as" dialog (tests replace it).
+var savePath = pick.SavePath
+
+// savePDF asks where to save the PDF on screen (the toolbar's Save PDF
+// button and Ctrl+S) and writes it there. Replies {path} or {cancelled}.
+func (sv *server) savePDF(w http.ResponseWriter, r *http.Request) {
+	data, _ := sv.sess().PDFData()
+	if data == nil {
+		jsonError(w, http.StatusConflict, "no PDF yet: the document has not compiled")
+		return
+	}
+	if !sv.swMu.TryLock() {
+		jsonError(w, http.StatusConflict, "a file dialog is already open")
+		return
+	}
+	defer sv.swMu.Unlock()
+	p := sv.sess().Project()
+	base := filepath.Base(p.Main)
+	name := strings.TrimSuffix(base, filepath.Ext(base)) + ".pdf"
+	path, err := savePath(r.Context(), p.Root, name)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "could not open the file dialog: "+err.Error())
+		return
+	}
+	if path == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+		return
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".pdf") {
+		path += ".pdf"
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		jsonError(w, http.StatusInternalServerError, "could not save the PDF: "+err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"path": path})
 }

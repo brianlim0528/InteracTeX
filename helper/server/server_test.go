@@ -869,3 +869,69 @@ func TestIdleExit(t *testing.T) {
 		t.Fatal("idled out with no limit")
 	}
 }
+
+func TestSavePDF(t *testing.T) {
+	e := setup(t)
+	dest := filepath.Join(t.TempDir(), "out")
+	var asked [2]string
+	old := savePath
+	defer func() { savePath = old }()
+	savePath = func(_ context.Context, dir, name string) (string, error) {
+		asked = [2]string{dir, name}
+		return dest, nil // no extension: .pdf is added
+	}
+	r := e.post(t, "/save-pdf", map[string]any{})
+	if r.StatusCode != 200 || asked != [2]string{e.p.Root, "main.pdf"} {
+		t.Fatalf("save: %d, asked %q", r.StatusCode, asked)
+	}
+	if b, err := os.ReadFile(dest + ".pdf"); err != nil || string(b) != "%PDF-test" {
+		t.Fatalf("saved %q, %v", b, err)
+	}
+	savePath = func(context.Context, string, string) (string, error) { return "", nil }
+	if b := body(t, e.post(t, "/save-pdf", map[string]any{})); !strings.Contains(b, "cancelled") {
+		t.Fatalf("cancel: %s", b)
+	}
+}
+
+func TestSwitchRoute(t *testing.T) {
+	e := setup(t)
+	other := filepath.Join(e.p.Root, "other.tex")
+	os.WriteFile(other, []byte("\\documentclass{article}\\begin{document}Other\\end{document}\n"), 0o644)
+	sw := func(path string) (*session.Session, error) {
+		np, err := project.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		return session.New(np, okBuilder{}, synctex.Bridge{}, ""), nil
+	}
+	ts := httptest.NewServer(New(e.s, synctex.Bridge{}, token, Options{Switch: sw}))
+	defer ts.Close()
+	post := func(route, body string) (int, string) {
+		req, _ := http.NewRequest("POST", ts.URL+route, strings.NewReader(body))
+		req.Header.Set("X-Texview-Token", token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	js, _ := json.Marshal(map[string]string{"main": other})
+
+	// Refused while a page holds unapplied edits.
+	id, _, closePage := openPage(t, ts.URL)
+	post("/unapplied", fmt.Sprintf(`{"page":%q,"dirty":true}`, id))
+	if code, b := post("/switch", string(js)); code != http.StatusConflict {
+		t.Fatalf("dirty page: %d %s", code, b)
+	}
+	closePage()
+	time.Sleep(100 * time.Millisecond)
+
+	if code, b := post("/switch", `{"main":"notes.txt"}`); code != http.StatusBadRequest {
+		t.Fatalf("bad path: %d %s", code, b)
+	}
+	if code, b := post("/switch", string(js)); code != 200 || !strings.Contains(b, "other.tex") {
+		t.Fatalf("switch: %d %s", code, b)
+	}
+}

@@ -19,17 +19,25 @@ type Helper = {
   exited: Promise<void>
   isAlive: boolean
   // Who opened it, which says how it ends: 'you' (/interactex) and 'claude'
-  // (the person asked Claude) stay until stopped or the session ends;
-  // 'auto' (Claude by itself, under the autoOpen setting) also closes after
-  // AUTO_IDLE_MINUTES with no viewer window open.
+  // (the person asked Claude) close after idleMinutes with no viewer window
+  // open; 'auto' (Claude by itself, under the autoOpen setting) after
+  // autoIdleMinutes. Both are settings; 0 means never.
   origin: Origin
   started: number
+  idledOut?: number // set when the helper closed itself for idleness (minutes)
 }
 
 const ENGINES = ['pdflatex', 'xelatex', 'lualatex']
 type Origin = 'you' | 'claude' | 'auto'
-// How long a viewer Claude opened by itself stays with no window showing it.
-const AUTO_IDLE_MINUTES = 10
+// How long a viewer stays with no window showing it (the idleMinutes and
+// autoIdleMinutes settings, read in register).
+let idleMinutes = 180
+let autoIdleMinutes = 10
+const idleFor = (origin: Origin) => (origin === 'auto' ? autoIdleMinutes : idleMinutes)
+
+// Viewers that closed themselves for idleness since the list tool last ran:
+// it shows each once.
+const closed: Helper[] = []
 
 const NAME = 'interactex' // the plugin, command and binary name
 const DISPLAY = 'InteracTeX'
@@ -166,22 +174,33 @@ async function drain($: $, h: Helper): Promise<void> {
   }
   h.isAlive = false
   if (helpers.get(norm(h.main)) === h) helpers.delete(norm(h.main))
+  if (h.idledOut !== undefined) closed.push(h)
 }
 
 // switched follows the viewer's folder button: the helper prints
 // {"switched":true,"main":...,"root":...} when the user opens another main
 // file, and the helper is re-keyed under it.
 function switched(h: Helper, line: string): void {
-  let info: { switched?: boolean; main?: string; root?: string }
+  let info: { switched?: boolean; main?: string; root?: string; exit?: string; minutes?: number }
   try {
     info = JSON.parse(line)
   } catch {
     return
   }
+  // {"exit":"idle"}: the helper closes itself, no window having shown it.
+  if (info.exit === 'idle') {
+    h.idledOut = Number(info.minutes) || idleFor(h.origin)
+    return
+  }
   if (!info.switched || !info.main) return
+  rekey(h, info.main, info.root)
+}
+
+// rekey files a helper under the main file it now shows.
+function rekey(h: Helper, main: string, root?: string): void {
   if (helpers.get(norm(h.main)) === h) helpers.delete(norm(h.main))
-  h.main = info.main
-  h.root = norm(info.root || dirname(info.main))
+  h.main = main
+  h.root = norm(root || dirname(main))
   const other = helpers.get(norm(h.main))
   if (!other?.isAlive) helpers.set(norm(h.main), h)
 }
@@ -193,7 +212,7 @@ async function start($: $, main: string, engine: string, origin: Origin): Promis
     throw new Error(`the helper binary is missing: ${binary}`)
   }
   const { token: child } = await $.process.open({
-    argv: [binary, '--main', main, '--engine', engine, ...(origin === 'auto' ? ['--idle-exit', String(AUTO_IDLE_MINUTES)] : [])],
+    argv: [binary, '--main', main, '--engine', engine, '--idle-exit', String(idleFor(origin))],
     cwd: dirname(main),
   })
   const timeout = $.clock.sleep(START_TIMEOUT_MS).then(() => ({ line: undefined, err: 'timed out waiting for the helper to start' }))
@@ -277,6 +296,19 @@ async function ensure($: $, typed: string, engine: string, origin: Origin): Prom
   }
   const inFlight = pending.get(typedKey)
   if (inFlight) return inFlight
+  // An automatic viewer nobody is watching takes the new document instead
+  // of a second helper starting.
+  if (origin === 'auto') {
+    const spare = await spareAuto($)
+    if (spare) {
+      const d = await helperPost($, spare, '/switch', { main: typed })
+      if (typeof d?.main === 'string') {
+        rekey(spare, d.main)
+        aliases.set(typedKey, norm(d.main))
+        return { h: spare, isReused: true }
+      }
+    }
+  }
   const p = (async () => {
     const fresh = await start($, typed, engine, origin)
     const key = norm(fresh.main)
@@ -299,12 +331,23 @@ async function ensure($: $, typed: string, engine: string, origin: Origin): Prom
   }
 }
 
+// spareAuto finds a running automatic viewer with no window open and no
+// unapplied edits, to show another document.
+async function spareAuto($: $): Promise<Helper | undefined> {
+  for (const h of helpers.values()) {
+    if (!h.isAlive || h.origin !== 'auto') continue
+    const st = await helperGet($, h, '/status')
+    if (st && Number(st.pages) === 0 && Number(st.unapplied) === 0) return h
+  }
+  return undefined
+}
+
 // adopt: a viewer Claude opened by itself that the person now asks for
 // (the command, or asking Claude) becomes theirs and no longer idles out.
 async function adopt($: $, h: Helper, origin: Origin): Promise<void> {
   if (h.origin !== 'auto' || origin === 'auto') return
   h.origin = origin
-  await helperPost($, h, '/idle', { minutes: 0 })
+  await helperPost($, h, '/idle', { minutes: idleFor(origin) })
 }
 
 // helperPost calls one of the helper's own routes (signed with its token).
@@ -404,16 +447,22 @@ async function helperGet($: $, h: Helper, route: string): Promise<Record<string,
   }
 }
 
-const ORIGIN_TEXT: Record<Origin, string> = {
-  you: 'opened by the person (/interactex); stays until stopped',
-  claude: 'opened by Claude at the person\'s request; stays until stopped',
-  auto: `opened by Claude on its own; closes after ${AUTO_IDLE_MINUTES} minutes with no window showing it`,
+const WHO: Record<Origin, string> = {
+  you: 'opened by the person (/interactex)',
+  claude: 'opened by Claude at the person\'s request',
+  auto: 'opened by Claude on its own',
 }
+const ends = (origin: Origin) =>
+  idleFor(origin) > 0 ? `closes after ${idleFor(origin)} minutes with no window showing it` : 'stays until stopped'
 
 // listViewers describes every running viewer, for the list tool.
 async function listViewers($: $): Promise<string> {
+  // Viewers that closed themselves since the last list: shown this once.
+  const gone = closed.splice(0).map((h) =>
+    `- ${h.main}: ${WHO[h.origin]}; CLOSED: no window showed it for ${h.idledOut} minutes (killed for idleness).`)
+  const goneText = gone.length ? `\nClosed since the last list (shown once):\n${gone.join('\n')}` : ''
   const live = [...helpers.values()].filter((h) => h.isAlive)
-  if (!live.length) return `${DISPLAY}: no viewer is running.`
+  if (!live.length) return `${DISPLAY}: no viewer is running.${goneText}`
   const lines = await Promise.all(live.map(async (h) => {
     const st = await helperGet($, h, '/status')
     const main = typeof st?.main === 'string' ? st.main : h.main
@@ -425,9 +474,9 @@ async function listViewers($: $): Promise<string> {
         ? `${pages} window${pages === 1 ? '' : 's'} open${Number(st.unapplied) > 0 ? `, unapplied edits in ${st.unapplied}` : ''}`
         : `no window open for ${min(Number(st.idleSeconds) * 1000)}`
     }
-    return `- ${main}: ${ORIGIN_TEXT[h.origin]}; running ${min(Date.now() - h.started)}; ${state}.`
+    return `- ${main}: ${WHO[h.origin]}, ${ends(h.origin)}; running ${min(Date.now() - h.started)}; ${state}.`
   }))
-  return `${DISPLAY} viewers running:\n${lines.join('\n')}`
+  return `${DISPLAY} viewers running:\n${lines.join('\n')}${goneText}`
 }
 
 function running(): string {
@@ -451,13 +500,11 @@ export const register: Register = (on, options) => {
   const configured = String(options.engine ?? 'pdflatex').trim().toLowerCase()
   const engine = ENGINES.includes(configured) ? configured : 'pdflatex'
   const autoOpen = String(options.autoOpen ?? '') === AUTO_ON
+  const minutes = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : d)
+  idleMinutes = minutes(options.idleMinutes, 180)
+  autoIdleMinutes = minutes(options.autoIdleMinutes, 10)
 
   on('session.start', async ($, e, next) => {
-    await $.command.register({
-      name: NAME,
-      description: `${DISPLAY}: live PDF preview of a LaTeX file, with change highlights and click-to-edit`,
-      argumentHint: '<file.tex> | stop',
-    })
     // Tools, so Claude can open and close viewers without the person typing
     // the command. When to open one on its own follows the autoOpen setting.
     const when = autoOpen
@@ -486,7 +533,7 @@ export const register: Register = (on, options) => {
           reason: {
             type: 'string',
             enum: ['asked', 'auto'],
-            description: `asked (default): the person asked for the viewer; it stays until stopped. auto: you open it on your own (automatic opening is on); it closes by itself after ${AUTO_IDLE_MINUTES} minutes with no window showing it.`,
+            description: 'asked (default): the person asked for the viewer. auto: you open it on your own (automatic opening is on); it closes sooner when no window shows it, and an unwatched automatic viewer is reused for the next document instead of starting another.',
           },
           where: {
             type: 'string',
@@ -525,6 +572,17 @@ export const register: Register = (on, options) => {
       isDeferred: false,
       inputSchema: { type: 'object', properties: {} },
     })
+    // The command last: if the engine refuses its name, the tools above are
+    // still there (a refusal throws, and would skip whatever came after).
+    try {
+      await $.command.register({
+        name: 'interactex',
+        description: `${DISPLAY}: live PDF preview of a LaTeX file, with change highlights and click-to-edit`,
+        argumentHint: '<file.tex> | stop',
+      })
+    } catch (err) {
+      $.ui.log(`${DISPLAY}: the /interactex command is not available: ${(err as Error).message}`)
+    }
     return next(e)
   })
 

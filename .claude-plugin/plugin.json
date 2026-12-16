@@ -19,6 +19,18 @@
       "options": ["when I ask", "when I work on a LaTeX document"],
       "default": "when I ask",
       "description": "When Claude opens the InteracTeX viewer on its own: only when you ask, or as soon as it starts working on a LaTeX document with you"
+    },
+    "idleMinutes": {
+      "type": "number",
+      "title": "Close an unwatched viewer after (minutes)",
+      "default": 180,
+      "description": "A viewer you opened, or asked Claude for, closes after this many minutes with no window showing it (0: never)"
+    },
+    "autoIdleMinutes": {
+      "type": "number",
+      "title": "Close an unwatched automatic viewer after (minutes)",
+      "default": 10,
+      "description": "A viewer Claude opened on its own closes after this many minutes with no window showing it (0: never)"
     }
   }
 }

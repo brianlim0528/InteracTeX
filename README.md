@@ -117,12 +117,18 @@ plugin.
   a document with you (default: only when you ask).
 - **Several documents** each get their own viewer (one Browser pane tab each);
   `/interactex stop` closes them all, and Claude can close one.
-- **How viewers end.** One you open with `/interactex`, or ask Claude for,
-  stays until you stop it or the session ends. One Claude opens on its own
-  (the automatic setting) also closes after 10 minutes with no window showing
-  it; asking for it yourself makes it stay. Claude can list the running
-  viewers (who opened each, how long it has had no window) and does not close
-  one where you have unapplied edits: its Apply button flashes instead.
+- **How viewers end.** A viewer with no window showing it closes by itself:
+  after 3 hours if you opened it (`/interactex`) or asked Claude for it, after
+  10 minutes if Claude opened it on its own. Both times are settings
+  (`idleMinutes`, `autoIdleMinutes`; 0 means never). Asking for an automatic
+  viewer yourself gives it the longer time, and an unwatched automatic viewer
+  is reused for the next document Claude opens on its own. Claude can list the
+  running viewers (who opened each, how long it has had no window); one that
+  closed for idleness appears in its next list once, marked closed. Claude
+  does not close a viewer where you have unapplied edits: its Apply button
+  flashes instead.
+- **Save PDF:** the download button in the toolbar, or Ctrl+S (Cmd+S),
+  asks where to save the PDF on screen.
 - **Your own browser:** the arrow button at the right end of the viewer's
   toolbar opens it in your default browser (Chrome, Edge, Safari...). In a
   terminal session `/interactex main.tex` answers a link instead of opening

@@ -167,3 +167,13 @@ func (sv *server) idle(w http.ResponseWriter, r *http.Request) {
 func (sv *server) flashApply(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"flashed": sv.pages.flashDirty()})
 }
+
+// restartIdle starts the idle clock over (the viewer now shows another
+// document), when no page is connected.
+func (ps *pages) restartIdle() {
+	ps.mu.Lock()
+	if len(ps.m) == 0 {
+		ps.emptySince = time.Now()
+	}
+	ps.mu.Unlock()
+}
