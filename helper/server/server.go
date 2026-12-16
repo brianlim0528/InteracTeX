@@ -21,12 +21,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/brianlim0528/texview/helper/edit"
-	"github.com/brianlim0528/texview/helper/pick"
-	"github.com/brianlim0528/texview/helper/project"
-	"github.com/brianlim0528/texview/helper/session"
-	"github.com/brianlim0528/texview/helper/synctex"
-	"github.com/brianlim0528/texview/helper/web"
+	"github.com/brianlim0528/InteracTeX/helper/edit"
+	"github.com/brianlim0528/InteracTeX/helper/pick"
+	"github.com/brianlim0528/InteracTeX/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/session"
+	"github.com/brianlim0528/InteracTeX/helper/synctex"
+	"github.com/brianlim0528/InteracTeX/helper/web"
 )
 
 const (

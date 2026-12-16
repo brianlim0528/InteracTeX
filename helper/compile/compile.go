@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/project"
 )
 
 // Problem is one error from a build. File is project-relative ("" if the

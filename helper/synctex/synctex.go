@@ -16,8 +16,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/brianlim0528/texview/helper/edit"
-	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/edit"
+	"github.com/brianlim0528/InteracTeX/helper/project"
 )
 
 // Box is a PDF region in points, origin at the top-left of the page.

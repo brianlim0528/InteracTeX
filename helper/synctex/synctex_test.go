@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/brianlim0528/texview/helper/edit"
-	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/edit"
+	"github.com/brianlim0528/InteracTeX/helper/project"
 )
 
 const viewOut = `This is SyncTeX command line utility, version 1.5

@@ -90,17 +90,17 @@ you get a link to open in any browser.
 At the prompt of a Claude Code terminal session:
 
 ```
-/plugin install interactex --marketplace brianlim0528/texview
+/plugin install interactex --marketplace brianlim0528/InteracTeX
 ```
 
 Answer `y` to add the marketplace, then pick a scope. From a shell:
 
 ```
-claude plugin install interactex --marketplace brianlim0528/texview
+claude plugin install interactex --marketplace brianlim0528/InteracTeX
 ```
 
 In the desktop app, where `/plugin` does not run: click + next to the prompt
-box, then Plugins, Add marketplace with `brianlim0528/texview`, then Add
+box, then Plugins, Add marketplace with `brianlim0528/InteracTeX`, then Add
 plugin.
 
 ## Usage

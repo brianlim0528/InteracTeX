@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brianlim0528/texview/helper/compile"
-	"github.com/brianlim0528/texview/helper/edit"
-	"github.com/brianlim0528/texview/helper/project"
-	"github.com/brianlim0528/texview/helper/synctex"
+	"github.com/brianlim0528/InteracTeX/helper/compile"
+	"github.com/brianlim0528/InteracTeX/helper/edit"
+	"github.com/brianlim0528/InteracTeX/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/synctex"
 )
 
 type buildCall struct {

@@ -19,11 +19,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/brianlim0528/texview/helper/compile"
-	"github.com/brianlim0528/texview/helper/project"
-	"github.com/brianlim0528/texview/helper/server"
-	"github.com/brianlim0528/texview/helper/session"
-	"github.com/brianlim0528/texview/helper/synctex"
+	"github.com/brianlim0528/InteracTeX/helper/compile"
+	"github.com/brianlim0528/InteracTeX/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/server"
+	"github.com/brianlim0528/InteracTeX/helper/session"
+	"github.com/brianlim0528/InteracTeX/helper/synctex"
 )
 
 // Version is the helper version reported by --version.

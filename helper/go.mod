@@ -1,3 +1,3 @@
-module github.com/brianlim0528/texview/helper
+module github.com/brianlim0528/InteracTeX/helper
 
 go 1.23

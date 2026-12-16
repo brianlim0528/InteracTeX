@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/project"
 )
 
 // copyFixture copies ../../testdata/<name> into a temp dir whose path has a

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/project"
 )
 
 var (

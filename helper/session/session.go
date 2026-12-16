@@ -14,10 +14,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/brianlim0528/texview/helper/compile"
-	"github.com/brianlim0528/texview/helper/edit"
-	"github.com/brianlim0528/texview/helper/project"
-	"github.com/brianlim0528/texview/helper/synctex"
+	"github.com/brianlim0528/InteracTeX/helper/compile"
+	"github.com/brianlim0528/InteracTeX/helper/edit"
+	"github.com/brianlim0528/InteracTeX/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/synctex"
 )
 
 const (
@@ -30,8 +30,8 @@ const (
 	// mapping one build's changes; forwardWorkers run them in parallel.
 	maxSamplesPerBuild = 40
 	// maxSnaps is how many past versions ChangesSince can compare against.
-	maxSnaps = 30
-	forwardWorkers     = 4
+	maxSnaps       = 30
+	forwardWorkers = 4
 )
 
 // maxScanFiles caps the entries one poll walks, so a main file in a huge

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/project"
 )
 
 // TestMain lets the test binary act as a fake LaTeX engine (helper-process

@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/brianlim0528/texview/helper/compile"
-	"github.com/brianlim0528/texview/helper/project"
-	"github.com/brianlim0528/texview/helper/synctex"
+	"github.com/brianlim0528/InteracTeX/helper/compile"
+	"github.com/brianlim0528/InteracTeX/helper/project"
+	"github.com/brianlim0528/InteracTeX/helper/synctex"
 )
 
 // TestRealIncludedChange runs the real engine and synctex on testdata/multi
