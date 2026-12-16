@@ -9,9 +9,11 @@ beside the chat.
   recompiles and refreshes the PDF, keeping your scroll position.
 - **Change highlights.** The regions that changed glow and fade out over
   about 10 seconds. Edits Claude made are tinted differently from other
-  edits. The toolbar's "‹ N changes ›" counts every place changed (across
-  any number of builds) and jumps between them; once you have stepped to
-  each of them, the next build starts the count again.
+  edits. The toolbar's "‹ N changes ›" appears when you switch from the TeX
+  view back to the PDF: it counts what changed while you were in the TeX
+  view and jumps between them (builds while the PDF is shown glow but are
+  not counted). It goes away at the next switch, or with the first build
+  after you have stepped to each change.
 - **Toolbar.** On the left: a folder button that opens your system's file
   dialog to switch to another main `.tex` file, the main file's name (with
   "(+N more)" for the files it `\input`s or `\include`s; hover to list them),
