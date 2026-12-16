@@ -433,7 +433,7 @@ async function follow() {
     if (mine === base && !conflictOpen()) {
       put(theirs);
       markText(st, mine, theirs);
-      setMsg('The file changed (for example by Claude); the changes are marked.');
+      setMsg('The file changed; the changes are marked.');
     } else {
       const m = mergeParagraphs(base, mine, theirs);
       put(resolveMine(m.hunks));

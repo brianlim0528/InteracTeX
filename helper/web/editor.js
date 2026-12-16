@@ -252,7 +252,7 @@ function mergeOutside(st, d) {
     st.ta.value = mergedText(m.hunks, THEIRS);
     st.ta.setSelectionRange(Math.min(caret, st.ta.value.length), Math.min(caret, st.ta.value.length));
     hideCompare(st);
-    setMsg(st, 'The file changed here too (for example by Claude); its change is merged into your edit (marked). Apply to save both.');
+    setMsg(st, 'The file changed here too; its change is merged into your edit (marked). Apply to save both.');
     markText(st, mine, st.ta.value);
     flash(st);
   } else {
@@ -431,7 +431,7 @@ function refreshConflict(st) {
   mineRanges.fresh = outside(st.freshMine || [], mineRanges.lines);
   theirsRanges.fresh = outside(st.freshTheirs || [], theirsRanges.lines);
   st.compareLabel.textContent = cl.length
-    ? `Version now in the file (for example Claude’s edit) — ${cl.length} conflicting part${cl.length > 1 ? 's' : ''} marked`
+    ? `Version now in the file — ${cl.length} conflicting part${cl.length > 1 ? 's' : ''} marked`
     : 'Version now in the file — no conflicting lines left';
   clearMarks(st);
   paint(st.hlLayer, mine, mineRanges, 'mine');
