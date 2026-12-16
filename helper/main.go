@@ -1,20 +1,37 @@
 package main
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/brianlim0528/texview/helper/compile"
+	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/texview/helper/server"
+	"github.com/brianlim0528/texview/helper/session"
+	"github.com/brianlim0528/texview/helper/synctex"
 )
 
 // Version is the helper version reported by --version.
 const Version = "0.1.0"
 
+// run starts the helper: it prints one JSON line with the viewer URL, then
+// serves until stdin reaches EOF (the mod closes it) or a signal arrives.
 func run(args []string, stdin io.Reader, stdout io.Writer) int {
 	fs := flag.NewFlagSet("texview", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	mainFile := fs.String("main", "", "path to the main .tex file")
-	engine := fs.String("engine", "", "LaTeX engine (e.g. pdflatex, xelatex, lualatex)")
+	engine := fs.String("engine", "", "default LaTeX engine (pdflatex, xelatex, lualatex)")
 	version := fs.Bool("version", false, "print version and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -23,12 +40,65 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 		fmt.Fprintf(stdout, "texview %s\n", Version)
 		return 0
 	}
-	_ = mainFile
-	_ = engine
-	_ = stdin
-	// Server wiring lands in a later task.
-	fmt.Fprintln(os.Stderr, "texview: server not implemented yet")
-	return 1
+	if *mainFile == "" {
+		fmt.Fprintln(os.Stderr, "texview: --main <file.tex> is required")
+		return 2
+	}
+	p, err := project.Open(*mainFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "texview:", err)
+		return 1
+	}
+
+	tok := make([]byte, 32)
+	if _, err := rand.Read(tok); err != nil {
+		fmt.Fprintln(os.Stderr, "texview:", err)
+		return 1
+	}
+	token := hex.EncodeToString(tok)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "texview:", err)
+		return 1
+	}
+	bridge := synctex.Bridge{}
+	sess := session.New(p, compile.Runner{}, bridge, *engine)
+	srv := &http.Server{
+		Handler:           server.New(sess, bridge, token),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if stdin != nil {
+		go func() {
+			io.Copy(io.Discard, stdin)
+			cancel()
+		}()
+	}
+
+	sessDone := make(chan struct{})
+	go func() {
+		sess.Run(ctx)
+		close(sessDone)
+	}()
+	go srv.Serve(ln)
+
+	port := ln.Addr().(*net.TCPAddr).Port
+	line, _ := json.Marshal(struct {
+		URL   string `json:"url"`
+		Token string `json:"token"`
+		Port  int    `json:"port"`
+	}{fmt.Sprintf("http://127.0.0.1:%d/open?t=%s", port, token), token, port})
+	fmt.Fprintf(stdout, "%s\n", line)
+
+	<-ctx.Done()
+	srv.Close() // also ends open SSE streams
+	<-sessDone  // a running build is killed via ctx
+	return 0
 }
 
 func main() {

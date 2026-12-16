@@ -86,10 +86,34 @@ func TestReplaceRangeConflict(t *testing.T) {
 
 func TestReplaceRangeOutOfBounds(t *testing.T) {
 	p := write(t, "one\ntwo\n")
-	for _, r := range []LineRange{{0, 1}, {2, 3}, {2, 1}} {
+	for _, r := range []LineRange{{0, 1}, {2, 1}} {
 		err := ReplaceRange(p, r, "x", "y")
 		if err == nil || errors.Is(err, ErrConflict) {
 			t.Fatalf("%v: err = %v", r, err)
 		}
+	}
+	// A well-formed range past the end means the file shrank: a conflict.
+	if err := ReplaceRange(p, LineRange{2, 3}, "two\nthree", "y"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("shrunk file: err = %v, want ErrConflict", err)
+	}
+	if got := read(t, p); got != "one\ntwo\n" {
+		t.Fatalf("file changed: %q", got)
+	}
+}
+
+func TestReplaceRangeEmptyDeletes(t *testing.T) {
+	p := write(t, "one\ntwo\nthree\nfour\n")
+	if err := ReplaceRange(p, LineRange{2, 3}, "two\nthree", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, p); got != "one\nfour\n" {
+		t.Fatalf("got %q, want the range deleted", got)
+	}
+	p = write(t, "only")
+	if err := ReplaceRange(p, LineRange{1, 1}, "only", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, p); got != "" {
+		t.Fatalf("got %q, want empty file", got)
 	}
 }

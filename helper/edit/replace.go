@@ -45,19 +45,27 @@ func ReplaceRange(path string, r LineRange, original, replacement string) error 
 		return err
 	}
 	lines, eol := SplitLines(data)
-	if r.Start < 1 || r.End < r.Start || r.End > len(lines) {
-		return fmt.Errorf("range %d-%d out of bounds (file has %d lines)", r.Start, r.End, len(lines))
+	if r.Start < 1 || r.End < r.Start {
+		return fmt.Errorf("invalid range %d-%d", r.Start, r.End)
+	}
+	if r.End > len(lines) {
+		// The file shrank since the range was read.
+		return fmt.Errorf("%w: range %d-%d past end (file has %d lines)", ErrConflict, r.Start, r.End, len(lines))
 	}
 	if strings.Join(lines[r.Start-1:r.End], "\n") != original {
 		return ErrConflict
 	}
-	repl := strings.Split(strings.ReplaceAll(replacement, "\r\n", "\n"), "\n")
+	// An empty replacement deletes the range.
+	var repl []string
+	if replacement != "" {
+		repl = strings.Split(strings.ReplaceAll(replacement, "\r\n", "\n"), "\n")
+	}
 	out := make([]string, 0, len(lines)-(r.End-r.Start+1)+len(repl))
 	out = append(out, lines[:r.Start-1]...)
 	out = append(out, repl...)
 	out = append(out, lines[r.End:]...)
 	text := strings.Join(out, eol)
-	if bytes.HasSuffix(data, []byte("\n")) {
+	if len(out) > 0 && bytes.HasSuffix(data, []byte("\n")) {
 		text += eol
 	}
 

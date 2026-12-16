@@ -1,0 +1,353 @@
+// Package server is the helper's HTTP API: viewer files, the PDF, an SSE
+// event stream, reverse search and guarded saves. It listens only where
+// main tells it to (127.0.0.1) and requires a per-run secret on every route.
+package server
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/brianlim0528/texview/helper/edit"
+	"github.com/brianlim0528/texview/helper/project"
+	"github.com/brianlim0528/texview/helper/session"
+	"github.com/brianlim0528/texview/helper/synctex"
+	"github.com/brianlim0528/texview/helper/web"
+)
+
+const (
+	cookieName  = "texview"
+	tokenHeader = "X-Texview-Token"
+	maxBody     = 1 << 20
+	contextN    = 2 // read-only lines shown above and below the block
+)
+
+type server struct {
+	s      *session.Session
+	b      synctex.Bridge
+	token  string
+	secret string
+
+	mu         sync.Mutex
+	openedOnce bool
+}
+
+// New returns the API handler. token is the per-run token: it is accepted
+// once at /open?t=<token> (which sets the session cookie) and always in the
+// X-Texview-Token header (used by the mod).
+func New(s *session.Session, b synctex.Bridge, token string) http.Handler {
+	sv := &server{s: s, b: b, token: token, secret: randomHex(32)}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /open", sv.open)
+
+	static, _ := fs.Sub(web.FS, ".")
+	files := http.FileServer(http.FS(static))
+	authed := http.NewServeMux()
+	authed.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		http.ServeFileFS(w, r, static, "index.html")
+	})
+	authed.Handle("GET /static/", http.StripPrefix("/static/", files))
+	authed.HandleFunc("GET /pdf", sv.pdf)
+	authed.HandleFunc("GET /events", sv.events)
+	authed.HandleFunc("POST /reverse", sv.reverse)
+	authed.HandleFunc("POST /save", sv.save)
+	authed.HandleFunc("POST /engine", sv.engine)
+	authed.HandleFunc("POST /hint", sv.hint)
+	mux.Handle("/", sv.auth(authed))
+	return mux
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func equal(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+func (sv *server) hasCookie(r *http.Request) bool {
+	c, err := r.Cookie(cookieName)
+	return err == nil && equal(c.Value, sv.secret)
+}
+
+func (sv *server) authorized(r *http.Request) bool {
+	if h := r.Header.Get(tokenHeader); h != "" && equal(h, sv.token) {
+		return true
+	}
+	return sv.hasCookie(r)
+}
+
+// auth rejects requests without the cookie or token header, and
+// state-changing requests from another origin (other localhost ports are
+// "same-site", so SameSite=Strict alone does not stop them).
+func (sv *server) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !sv.authorized(r) {
+			jsonError(w, http.StatusForbidden, "forbidden")
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
+				jsonError(w, http.StatusForbidden, "cross-origin request")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// open is the one-time bootstrap: the token sets an HttpOnly cookie and is
+// then spent. A browser that already holds the cookie may reopen the URL.
+func (sv *server) open(w http.ResponseWriter, r *http.Request) {
+	if !equal(r.URL.Query().Get("t"), sv.token) {
+		jsonError(w, http.StatusForbidden, "bad token")
+		return
+	}
+	sv.mu.Lock()
+	first := !sv.openedOnce
+	sv.openedOnce = true
+	sv.mu.Unlock()
+	if !first && !sv.hasCookie(r) {
+		jsonError(w, http.StatusForbidden, "token already used")
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     cookieName,
+		Value:    sv.secret,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, "/", http.StatusFound)
+}
+
+func (sv *server) pdf(w http.ResponseWriter, r *http.Request) {
+	data, _ := sv.s.PDFData()
+	if data == nil {
+		jsonError(w, http.StatusNotFound, "no PDF yet")
+		return
+	}
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Write(data)
+}
+
+func (sv *server) events(w http.ResponseWriter, r *http.Request) {
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		jsonError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+	ch, cancel := sv.s.Subscribe()
+	defer cancel()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	fl.Flush()
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+		case e := <-ch:
+			data, err := json.Marshal(e.Data)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Type, data)
+		}
+		fl.Flush()
+	}
+}
+
+// editable resolves a client-supplied project-relative (or absolute) path
+// to an absolute path inside the project, limited to LaTeX sources.
+func (sv *server) editable(file string) (string, string, error) {
+	p := sv.s.Project()
+	abs, err := p.Abs(file)
+	if err != nil {
+		return "", "", err
+	}
+	rel, err := p.Rel(abs)
+	if err != nil {
+		return "", "", err
+	}
+	switch strings.ToLower(filepath.Ext(abs)) {
+	case ".tex", ".bib", ".sty", ".cls":
+		return abs, rel, nil
+	}
+	return "", "", project.ErrOutside
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	if err := dec.Decode(v); err != nil {
+		jsonError(w, http.StatusBadRequest, "bad request: "+err.Error())
+		return false
+	}
+	return true
+}
+
+type blockJSON struct {
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+	Text  string `json:"text"`
+}
+
+type reverseResp struct {
+	File   string    `json:"file"`
+	Line   int       `json:"line"`
+	Block  blockJSON `json:"block"`
+	Before []string  `json:"before"`
+	After  []string  `json:"after"`
+}
+
+func (sv *server) reverse(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Page int     `json:"page"`
+		X    float64 `json:"x"`
+		Y    float64 `json:"y"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	pdf, _ := sv.s.PDF()
+	if pdf == "" {
+		jsonError(w, http.StatusServiceUnavailable, "no PDF yet")
+		return
+	}
+	p := sv.s.Project()
+	rel, line, err := sv.b.Reverse(r.Context(), p, pdf, req.Page, req.X, req.Y)
+	switch {
+	case errors.Is(err, project.ErrOutside):
+		jsonError(w, http.StatusForbidden, "source is outside the project")
+		return
+	case err != nil:
+		jsonError(w, http.StatusNotFound, "no source found at that point")
+		return
+	}
+	abs, rel, err := sv.editable(rel)
+	if err != nil {
+		jsonError(w, http.StatusForbidden, "source is not an editable project file")
+		return
+	}
+	data, err := os.ReadFile(abs)
+	if err != nil {
+		jsonError(w, http.StatusNotFound, "cannot read source")
+		return
+	}
+	lines, _ := edit.SplitLines(data)
+	if len(lines) == 0 {
+		lines = []string{""}
+	}
+	if line > len(lines) {
+		line = len(lines)
+	}
+	b := edit.BlockAt(lines, line)
+	resp := reverseResp{
+		File:   rel,
+		Line:   line,
+		Block:  blockJSON{b.Start, b.End, strings.Join(lines[b.Start-1:b.End], "\n")},
+		Before: append([]string{}, lines[max(0, b.Start-1-contextN):b.Start-1]...),
+		After:  append([]string{}, lines[b.End:min(len(lines), b.End+contextN)]...),
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (sv *server) save(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File     string `json:"file"`
+		Start    int    `json:"start"`
+		End      int    `json:"end"`
+		Original string `json:"original"`
+		Text     string `json:"text"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	abs, _, err := sv.editable(req.File)
+	if err != nil {
+		jsonError(w, http.StatusForbidden, "file is outside the project")
+		return
+	}
+	if req.Start < 1 || req.End < req.Start {
+		jsonError(w, http.StatusBadRequest, "invalid line range")
+		return
+	}
+	// A textarea's final newline is not an extra line.
+	text := strings.TrimSuffix(strings.TrimSuffix(req.Text, "\n"), "\r")
+	err = edit.ReplaceRange(abs, edit.LineRange{Start: req.Start, End: req.End}, req.Original, text)
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, edit.ErrConflict):
+		jsonError(w, http.StatusConflict, "conflict")
+	case errors.Is(err, os.ErrNotExist):
+		jsonError(w, http.StatusNotFound, "file not found")
+	default:
+		// Typically a lock held by an editor, antivirus or OneDrive.
+		w.Header().Set("Retry-After", "1")
+		jsonError(w, http.StatusServiceUnavailable, "could not write the file (it may be locked); try again: "+err.Error())
+	}
+}
+
+func (sv *server) engine(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Engine string `json:"engine"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(req.Engine))
+	if project.ChooseEngine(name, "", "") != name {
+		jsonError(w, http.StatusBadRequest, "unknown engine")
+		return
+	}
+	sv.s.SetEngine(name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (sv *server) hint(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		File string `json:"file"`
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	if _, err := sv.s.Project().Rel(req.File); err != nil {
+		jsonError(w, http.StatusForbidden, "file is outside the project")
+		return
+	}
+	sv.s.Hint(req.File)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func jsonError(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
