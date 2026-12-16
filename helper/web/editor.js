@@ -1,7 +1,7 @@
 // texview click-to-edit popup: double-click the PDF -> SyncTeX reverse search ->
 // edit that source block in place -> guarded save (409 = file changed).
 import { latexToHTML, MATH_ENVS } from './preview.js';
-import { merge3, match, text as mergedText } from './merge.js';
+import { merge3, match, text as mergedText, wordChanges } from './merge.js';
 
 const tv = window.texview;
 const viewer = document.getElementById('viewer');
@@ -130,6 +130,7 @@ function updateButton(st) {
 
 function showBlock(st, data) {
   st.data = data;
+  if (st.hlLayer) clearMarks(st);
   if (st.compareBox) hideCompare(st);
   st.applied = false;
   st.gone = false;
@@ -195,6 +196,7 @@ async function track(st) {
     st.full = d.full;
     const caret = st.ta.selectionStart;
     const top = st.ta.scrollTop;
+    const before = st.ta.value;
     showBlock(st, d);
     st.target = { kind: 'line', file: d.file, line: d.block.start };
     if (d.gone) {
@@ -205,13 +207,10 @@ async function track(st) {
     } else {
       st.ta.setSelectionRange(Math.min(caret, st.ta.value.length), Math.min(caret, st.ta.value.length));
       st.ta.scrollTop = top;
-      setMsg(st, 'Updated: this part changed in the file.');
+      setMsg(st, 'Updated: this part changed in the file (changes marked).');
+      markText(st, before, st.ta.value);
     }
-    for (const box of [st.ta, st.preview]) {
-      box.classList.remove('pp-updated');
-      void box.offsetWidth; // restart the animation
-      box.classList.add('pp-updated');
-    }
+    flash(st);
   } finally {
     st.tracking = false;
     if (st.trackAgain) { st.trackAgain = false; track(st); }
@@ -244,7 +243,8 @@ function mergeOutside(st, d) {
     st.ta.value = mergedText(m.hunks, THEIRS);
     st.ta.setSelectionRange(Math.min(caret, st.ta.value.length), Math.min(caret, st.ta.value.length));
     hideCompare(st);
-    setMsg(st, 'The file changed here too (for example by Claude); its change is merged into your edit. Apply to save both.');
+    setMsg(st, 'The file changed here too (for example by Claude); its change is merged into your edit (marked). Apply to save both.');
+    markText(st, mine, st.ta.value);
     flash(st);
   } else {
     showCompare(st, base, theirs, m);
@@ -256,8 +256,64 @@ function mergeOutside(st, d) {
 
 const THEIRS = 'version now in the file';
 
+// markText marks, inside the edit box, what changed from before to after:
+// added or changed words get a yellow background, and a red bar stands
+// where words were removed (hover the box to see which). A textarea cannot
+// colour its own text, so the marks are drawn on a layer behind it laid out
+// exactly like it; they fade after a few seconds or on the next keystroke.
+function markText(st, before, after) {
+  const { added, removed } = wordChanges(before, after);
+  const layer = st.hlLayer;
+  clearMarks(st);
+  if (!added.length && !removed.length) return;
+  const ev = [
+    ...added.map(([s, e]) => ({ at: s, end: e, kind: 'add' })),
+    ...removed.map((r) => ({ at: r.at, kind: 'del', text: r.text })),
+  ].sort((x, y) => x.at - y.at || (x.kind === 'del' ? -1 : 1));
+  let pos = 0;
+  for (const e of ev) {
+    if (e.at < pos) continue; // overlapping: skip
+    layer.append(after.slice(pos, e.at));
+    if (e.kind === 'add') {
+      layer.append(el('mark', 'pp-hl-add', after.slice(e.at, e.end)));
+      pos = e.end;
+    } else {
+      layer.append(el('span', 'pp-hl-del'));
+      pos = e.at;
+    }
+  }
+  layer.append(after.slice(pos), '\n');
+  if (removed.length) {
+    st.ta.title = `Removed: ${removed.map((r) => `“${r.text}”`).join(', ')}`;
+  }
+  syncLayer(st);
+  layer.hidden = false;
+  st.markTimer = setTimeout(() => {
+    layer.classList.add('pp-hl-fading');
+    st.markTimer = setTimeout(() => clearMarks(st), 1500);
+  }, 4000);
+}
+
+function clearMarks(st) {
+  clearTimeout(st.markTimer);
+  st.hlLayer.hidden = true;
+  st.hlLayer.classList.remove('pp-hl-fading');
+  st.hlLayer.textContent = '';
+  st.ta.title = '';
+}
+
+// syncLayer puts the mark layer exactly over the textarea's text area.
+function syncLayer(st) {
+  const ta = st.ta, layer = st.hlLayer;
+  layer.style.top = `${ta.offsetTop + ta.clientTop}px`;
+  layer.style.left = `${ta.offsetLeft + ta.clientLeft}px`;
+  layer.style.width = `${ta.clientWidth}px`;
+  layer.style.height = `${ta.clientHeight}px`;
+  layer.scrollTop = ta.scrollTop;
+}
+
 function flash(st) {
-  for (const box of [st.ta, st.preview]) {
+  for (const box of [st.preview]) {
     box.classList.remove('pp-updated');
     void box.offsetWidth; // restart the animation
     box.classList.add('pp-updated');
@@ -486,6 +542,13 @@ async function open(target) {
   [st.before, st.beforeText] = ctxLine('▲', 'Ctrl+↑', 'Go to the previous paragraph (Ctrl+Up)');
   st.ta = el('textarea', 'pp-text');
   st.ta.spellcheck = false;
+  st.hlLayer = el('div', 'pp-hl pp-text');
+  st.hlLayer.hidden = true;
+  st.hlLayer.setAttribute('aria-hidden', 'true');
+  const taWrap = el('div', 'pp-ta-wrap');
+  taWrap.append(st.hlLayer, st.ta);
+  st.ta.addEventListener('scroll', () => { st.hlLayer.scrollTop = st.ta.scrollTop; });
+  new ResizeObserver(() => { if (!st.hlLayer.hidden) syncLayer(st); }).observe(st.ta);
   [st.after, st.afterText] = ctxLine('▼', 'Ctrl+↓', 'Go to the next paragraph (Ctrl+Down)');
   st.before.addEventListener('click', () => step(st, -1));
   st.after.addEventListener('click', () => step(st, 1));
@@ -550,7 +613,7 @@ async function open(target) {
   actions.append(cancelBtn, st.saveBtn);
 
   const body = el('div', 'pp-body');
-  body.append(st.before, st.ta, st.after, st.compareBox, st.conflictBox, st.mineBox,
+  body.append(st.before, taWrap, st.after, st.compareBox, st.conflictBox, st.mineBox,
     el('div', 'pp-label', 'Preview (approximate)'), st.preview, st.msg);
   const grip = el('div', 'pp-grip');
   grip.title = 'Drag to resize';
@@ -578,6 +641,7 @@ async function open(target) {
 
   let timer = 0;
   st.ta.addEventListener('input', () => {
+    if (!st.hlLayer.hidden) clearMarks(st); // offsets no longer match
     updateButton(st);
     if (timer) return;
     timer = setTimeout(() => { timer = 0; renderPreview(st); }, 150);

@@ -56,7 +56,15 @@ export function merge3(base, mine, theirs) {
     const cb = b.slice(i, s), cx = x.slice(j, js), cy = y.slice(k, ks);
     if (same(cx, cb)) push(cy);
     else if (same(cy, cb) || same(cx, cy)) push(cx);
-    else { hunks.push({ mine: cx, theirs: cy }); clean = false; }
+    else if (cx.length === cb.length && cy.length === cb.length) {
+      // Both changed this stretch but kept its line count (often edits on
+      // neighbouring lines): settle it line by line.
+      for (let q = 0; q < cb.length; q++) {
+        if (cx[q] === cb[q] || cx[q] === cy[q]) push([cy[q]]);
+        else if (cy[q] === cb[q]) push([cx[q]]);
+        else { hunks.push({ mine: [cx[q]], theirs: [cy[q]] }); clean = false; }
+      }
+    } else { hunks.push({ mine: cx, theirs: cy }); clean = false; }
     if (s >= b.length) break;
     push([b[s]]);
     i = s + 1; j = js + 1; k = ks + 1;
@@ -73,4 +81,48 @@ export function text(hunks, theirsName) {
     else out.push('% <<<<<<< your version', ...h.mine, `% ======= ${theirsName}`, ...h.theirs, '% >>>>>>>');
   }
   return out.join('\n');
+}
+
+// wordChanges compares two texts word by word and returns what after added
+// and where before's words were removed, as character offsets into after:
+// {added: [[from, to]], removed: [{at, text}]}. Whitespace runs and
+// LaTeX punctuation are their own tokens, so a changed word is marked alone.
+export function wordChanges(before, after) {
+  const tok = (s) => s.match(/\s+|[A-Za-z0-9À-￿]+|\\[A-Za-z]+|./gs) || [];
+  const a = tok(before), b = tok(after);
+  const m = match(a, b); // a index -> b index
+  const offs = []; // char offset of each token of b
+  let o = 0;
+  for (const t of b) { offs.push(o); o += t.length; }
+  offs.push(o);
+  const inA = new Array(b.length).fill(false);
+  for (const j of m) if (j >= 0) inA[j] = true;
+  const added = [];
+  for (let j = 0; j < b.length; j++) {
+    if (inA[j] || /^\s+$/.test(b[j])) continue;
+    const last = added[added.length - 1];
+    // join with the previous mark when only whitespace lies between
+    if (last && b.slice(lastEnd(last), j).every((t) => /^\s+$/.test(t))) last[1] = j + 1;
+    else added.push([j, j + 1]);
+  }
+  function lastEnd(r) { return r[1]; }
+  const removed = [];
+  let pending = '';
+  let nextB = 0; // b index the next kept token maps to
+  for (let i = 0; i < a.length; i++) {
+    if (m[i] >= 0) {
+      if (pending.trim()) removed.push({ at: offs[m[i]], text: pending.trim() });
+      pending = '';
+      nextB = m[i] + 1;
+    } else {
+      pending += a[i];
+    }
+  }
+  if (pending.trim()) removed.push({ at: offs[Math.min(nextB, b.length)], text: pending.trim() });
+  // a removal right where something was added is a replacement: already marked
+  const addedChars = added.map(([s, e]) => [offs[s], offs[e]]);
+  return {
+    added: addedChars,
+    removed: removed.filter((r) => !addedChars.some(([s, e]) => r.at >= s && r.at <= e)),
+  };
 }
