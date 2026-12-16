@@ -1,6 +1,7 @@
 // texview click-to-edit popup: double-click the PDF -> SyncTeX reverse search ->
 // edit that source block in place -> guarded save (409 = file changed).
 import { latexToHTML, MATH_ENVS } from './preview.js';
+import { merge3, match, text as mergedText } from './merge.js';
 
 const tv = window.texview;
 const viewer = document.getElementById('viewer');
@@ -129,6 +130,7 @@ function updateButton(st) {
 
 function showBlock(st, data) {
   st.data = data;
+  if (st.compareBox) hideCompare(st);
   st.applied = false;
   st.gone = false;
   st.ta.readOnly = false;
@@ -182,7 +184,11 @@ async function track(st) {
       return;
     }
     if (dirty(st)) {
-      setMsg(st, 'This part was also changed in the file (for example by Claude) while you were editing. Applying will report the conflict.', 'warn');
+      if (d.gone) {
+        setMsg(st, 'This part was deleted in the file while you were editing. Your text is kept here to copy; applying will report the conflict.', 'warn');
+        return;
+      }
+      mergeOutside(st, d);
       return;
     }
     // Nothing unapplied here: take the file's new text.
@@ -210,6 +216,77 @@ async function track(st) {
     st.tracking = false;
     if (st.trackAgain) { st.trackAgain = false; track(st); }
   }
+}
+
+// mergeOutside handles an outside change to the block while the popup holds
+// unapplied edits. base is what both started from (the file's text when the
+// popup loaded or last applied), mine the edit box, theirs the file now.
+// Edits to different lines merge into the edit box by themselves; edits to
+// the same lines open the compare panel. Either way the popup now edits the
+// file's current version, so Apply writes without a conflict.
+function mergeOutside(st, d) {
+  const base = st.initial;
+  const mine = st.ta.value;
+  const theirs = d.block.start === 1 && d.block.text.startsWith(BOM) ? d.block.text.slice(1) : d.block.text;
+  // Adopt the file's current version as what Apply replaces.
+  st.full = d.full;
+  st.data = { ...st.data, block: d.block, prev: d.prev, next: d.next, before: d.before, after: d.after };
+  st.bom = d.block.start === 1 && d.block.text.startsWith(BOM);
+  st.initial = theirs;
+  st.applied = false;
+  st.target = { kind: 'line', file: d.file, line: d.block.start };
+  setLoc(st);
+  showNav(st);
+
+  const m = merge3(base, mine, theirs);
+  if (m.clean) {
+    const caret = st.ta.selectionStart;
+    st.ta.value = mergedText(m.hunks, THEIRS);
+    st.ta.setSelectionRange(Math.min(caret, st.ta.value.length), Math.min(caret, st.ta.value.length));
+    hideCompare(st);
+    setMsg(st, 'The file changed here too (for example by Claude); its change is merged into your edit. Apply to save both.');
+    flash(st);
+  } else {
+    showCompare(st, base, theirs, m);
+    setMsg(st, 'The file changed the same lines you are editing. Choose below how to combine them.', 'warn');
+  }
+  updateButton(st);
+  renderPreview(st);
+}
+
+const THEIRS = 'version now in the file';
+
+function flash(st) {
+  for (const box of [st.ta, st.preview]) {
+    box.classList.remove('pp-updated');
+    void box.offsetWidth; // restart the animation
+    box.classList.add('pp-updated');
+  }
+}
+
+// showCompare shows the file's version under the edit box, its changed
+// lines marked, with three ways to settle the clash.
+function showCompare(st, base, theirs, m) {
+  const view = st.compareText;
+  view.textContent = '';
+  const b = base.split('\n');
+  const t = theirs.split('\n');
+  const inBase = match(t, b);
+  t.forEach((line, i) => {
+    const row = el('div', inBase[i] < 0 ? 'pp-cmp-line pp-cmp-new' : 'pp-cmp-line', line || ' ');
+    view.appendChild(row);
+  });
+  st.compareMerge = m;
+  st.compareBox.hidden = false;
+  flash(st);
+  st.compareBox.classList.remove('pp-updated');
+  void st.compareBox.offsetWidth;
+  st.compareBox.classList.add('pp-updated');
+}
+
+function hideCompare(st) {
+  st.compareBox.hidden = true;
+  st.compareMerge = null;
 }
 
 function renderPreview(st) {
@@ -253,6 +330,7 @@ async function apply(st, andClose) {
     if (current !== st) return false;
     if (r.status === 204) {
       ok = true;
+      hideCompare(st);
       // The file now holds what the server wrote (one trailing newline is
       // dropped; empty text deletes the lines): that is the new original.
       const written = text.replace(/\r?\n$/, '');
@@ -424,6 +502,44 @@ async function open(target) {
   st.mine.rows = 3;
   st.mineBox.append(el('div', 'pp-label', 'Your version (copy from here)'), st.mine);
 
+  // Compare panel: shown when the file changed the same lines as the
+  // unapplied edits (see mergeOutside).
+  st.compareBox = el('div', 'pp-compare');
+  st.compareBox.hidden = true;
+  st.compareText = el('div', 'pp-cmp-text');
+  const cmpActions = el('div', 'pp-cmp-actions');
+  const keepBtn = el('button', '', 'Keep mine');
+  keepBtn.title = 'Keep your text; Apply then replaces the file’s change';
+  const takeBtn = el('button', '', 'Take file’s');
+  takeBtn.title = 'Drop your edits and use the version in the file';
+  const combineBtn = el('button', '', 'Combine');
+  combineBtn.title = 'Put both versions in the edit box, marked with % comment lines, to tidy up';
+  cmpActions.append(keepBtn, takeBtn, combineBtn);
+  st.compareBox.append(
+    el('div', 'pp-label', 'Version now in the file (for example Claude’s edit) — changed lines marked'),
+    st.compareText, cmpActions);
+  keepBtn.addEventListener('click', () => {
+    hideCompare(st);
+    setMsg(st, 'Keeping your version. Apply to save it; it replaces the file’s change.');
+    st.ta.focus();
+  });
+  takeBtn.addEventListener('click', () => {
+    st.ta.value = st.initial;
+    hideCompare(st);
+    updateButton(st);
+    renderPreview(st);
+    setMsg(st, 'Using the version in the file.');
+    st.ta.focus();
+  });
+  combineBtn.addEventListener('click', () => {
+    st.ta.value = mergedText(st.compareMerge.hunks, THEIRS);
+    hideCompare(st);
+    updateButton(st);
+    renderPreview(st);
+    setMsg(st, 'Both versions are in the edit box between “% <<<<<<<” and “% >>>>>>>” lines. Tidy up, then Apply.');
+    st.ta.focus();
+  });
+
   st.preview = el('div', 'pp-preview');
   st.msg = el('div', 'pp-msg');
   const actions = el('div', 'pp-actions');
@@ -434,7 +550,7 @@ async function open(target) {
   actions.append(cancelBtn, st.saveBtn);
 
   const body = el('div', 'pp-body');
-  body.append(st.before, st.ta, st.after, st.conflictBox, st.mineBox,
+  body.append(st.before, st.ta, st.after, st.compareBox, st.conflictBox, st.mineBox,
     el('div', 'pp-label', 'Preview (approximate)'), st.preview, st.msg);
   const grip = el('div', 'pp-grip');
   grip.title = 'Drag to resize';

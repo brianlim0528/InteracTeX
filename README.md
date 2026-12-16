@@ -22,8 +22,14 @@ beside the chat.
   and below (the nearest text in that direction), or press Ctrl+↑ / Ctrl+↓, to
   move to the previous / next paragraph (apply first). Drag the
   top bar to move the editor and its bottom-right corner to resize it; texview
-  remembers its width and position. If the file changed meanwhile, nothing is overwritten:
-  the editor says so and lets you reload that part.
+  remembers its width and position.
+- **Outside edits while the editor is open.** If Claude (or anything else) changes
+  the paragraph you have open, the editor follows: with nothing unapplied it
+  shows the new text and flashes. With unapplied edits, changes to other
+  lines are merged into your text by themselves; if both of you changed the
+  same lines, a panel shows the file's version with **Keep mine**, **Take
+  file's** or **Combine** (both versions in the box between `% <<<<<<<` and
+  `% >>>>>>>` comment lines, to tidy up).
 - **PDF ⇄ TeX.** The PDF / TeX switch in the toolbar swaps the PDF for an editor
   of the .tex source (any file of the project, from the file menu) and back,
   keeping your place: the source opens at the line in the middle of the PDF

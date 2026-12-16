@@ -195,3 +195,13 @@ body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fi
   0%, 25% { background-color: #fff1a8; box-shadow: 0 0 0 2px #f0c419; }
   100% { background-color: inherit; box-shadow: none; }
 }
+
+/* compare panel: the file's version when it clashes with unapplied edits */
+.pp-compare { flex: none; border: 1px solid #e0c060; background: #fffbea; border-radius: 3px; padding: 4px 6px; display: flex; flex-direction: column; gap: 4px; }
+.pp-compare[hidden] { display: none; }
+.pp-compare .pp-label { margin-top: 0; color: #8a6d00; }
+.pp-cmp-text { max-height: 22vh; overflow: auto; font: 12.5px/1.45 ui-monospace, Consolas, monospace; white-space: pre-wrap; word-break: break-word; background: #fff; border: 1px solid #eee; padding: 3px 5px; }
+.pp-cmp-line.pp-cmp-new { background: #ffe9a8; }
+.pp-cmp-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.pp-cmp-actions button { padding: 2px 10px; cursor: pointer; }
+.pp-compare.pp-updated { animation: pp-updated 1.8s ease-out; }
