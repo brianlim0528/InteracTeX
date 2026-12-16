@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -90,7 +91,11 @@ func testProject(t *testing.T) project.Project {
 func TestReverseNormalizesPath(t *testing.T) {
 	p := testProject(t)
 	abs := filepath.Join(p.Root, "chap", "intro.tex")
-	for _, input := range []string{"./chap/intro.tex", abs, filepath.ToSlash(abs), "chap\\intro.tex"} {
+	inputs := []string{"./chap/intro.tex", abs, filepath.ToSlash(abs)}
+	if runtime.GOOS == "windows" {
+		inputs = append(inputs, "chap\\intro.tex") // backslash is a separator only on Windows
+	}
+	for _, input := range inputs {
 		var gotArgv []string
 		b := Bridge{Run: func(ctx context.Context, argv []string, dir string) ([]byte, error) {
 			gotArgv = argv
