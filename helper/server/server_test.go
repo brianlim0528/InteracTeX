@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -119,7 +120,7 @@ func TestOpenSetsCookieOnce(t *testing.T) {
 	}
 	var ck *http.Cookie
 	for _, c := range r.Cookies() {
-		if c.Name == "texview" {
+		if c.Name == e.cookieName() {
 			ck = c
 		}
 	}
@@ -130,7 +131,7 @@ func TestOpenSetsCookieOnce(t *testing.T) {
 		t.Fatalf("token reuse without cookie: %d, want 403", r.StatusCode)
 	}
 	// Reopening the same URL in a browser that already has the cookie works.
-	cookie := map[string]string{"Cookie": "texview=" + ck.Value}
+	cookie := map[string]string{"Cookie": e.cookieName() + "=" + ck.Value}
 	if r := e.do(t, "GET", "/open?t="+token, "", cookie); r.StatusCode != http.StatusFound {
 		t.Fatalf("reopen with cookie: %d", r.StatusCode)
 	}
@@ -149,7 +150,7 @@ func TestNoCookie403(t *testing.T) {
 			t.Errorf("%s without auth: %d", path, r.StatusCode)
 		}
 	}
-	if r := e.do(t, "GET", "/pdf", "", map[string]string{"Cookie": "texview=forged"}); r.StatusCode != 403 {
+	if r := e.do(t, "GET", "/pdf", "", map[string]string{"Cookie": e.cookieName() + "=forged"}); r.StatusCode != 403 {
 		t.Errorf("forged cookie: %d", r.StatusCode)
 	}
 	if r := e.do(t, "POST", "/engine", `{"engine":"xelatex"}`, nil); r.StatusCode != 403 {
@@ -380,4 +381,94 @@ func TestEventsSendsStatusOnConnect(t *testing.T) {
 	if lines[3] != "event: build" || !strings.Contains(lines[4], `"ok":true`) || !strings.Contains(lines[4], `"version":1`) {
 		t.Fatalf("second event = %q", lines[3:])
 	}
+}
+
+func TestTwoHelpersShareCookieJar(t *testing.T) {
+	a, b := setup(t), setup(t)
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	for _, e := range []*env{a, b} {
+		r, err := c.Get(e.ts.URL + "/open?t=" + token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != 200 {
+			t.Fatalf("open %s: %d", e.ts.URL, r.StatusCode)
+		}
+	}
+	for _, e := range []*env{a, b} {
+		r, err := c.Get(e.ts.URL + "/pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != 200 {
+			t.Fatalf("%s locked out after the other helper's /open: %d", e.ts.URL, r.StatusCode)
+		}
+	}
+}
+
+func TestHostCheck(t *testing.T) {
+	e := setup(t)
+	port := e.ts.URL[strings.LastIndex(e.ts.URL, ":")+1:]
+	for host, want := range map[string]int{
+		"evil.example:" + port: 403,
+		"127.0.0.1:1":          403,
+		"localhost:" + port:    200,
+		"127.0.0.1:" + port:    200,
+	} {
+		req, _ := http.NewRequest("GET", e.ts.URL+"/pdf", nil)
+		req.Host = host
+		req.Header.Set("X-Texview-Token", token)
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != want {
+			t.Errorf("Host %q: %d, want %d", host, r.StatusCode, want)
+		}
+	}
+	req, _ := http.NewRequest("GET", e.ts.URL+"/open?t="+token, nil)
+	req.Host = "evil.example:" + port
+	c := &http.Client{CheckRedirect: noRedirect}
+	r, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if r.StatusCode != 403 {
+		t.Errorf("/open with bad Host: %d", r.StatusCode)
+	}
+}
+
+func TestSaveIntoEmptyFile(t *testing.T) {
+	e := setup(t)
+	path := filepath.Join(e.p.Root, "chap", "empty.tex")
+	os.WriteFile(path, nil, 0o644)
+	e.mu.Lock()
+	e.out = "Input:./chap/empty.tex\nLine:1\n"
+	e.mu.Unlock()
+	r := e.post(t, "/reverse", map[string]any{"page": 1, "x": 1, "y": 1})
+	var got struct {
+		Block struct {
+			Start, End int
+			Text       string
+		} `json:"block"`
+	}
+	json.NewDecoder(r.Body).Decode(&got)
+	if r.StatusCode != 200 || got.Block.Start != 1 || got.Block.End != 1 || got.Block.Text != "" {
+		t.Fatalf("reverse: %d %+v", r.StatusCode, got)
+	}
+	if r := e.post(t, "/save", save("chap/empty.tex", 1, 1, "", "new text\n")); r.StatusCode != 204 {
+		t.Fatalf("save: %d %s", r.StatusCode, body(t, r))
+	}
+	if got := readFile(t, path); got != "new text" {
+		t.Fatalf("file = %q", got)
+	}
+}
+
+func (e *env) cookieName() string {
+	return "texview_" + e.ts.URL[strings.LastIndex(e.ts.URL, ":")+1:]
 }

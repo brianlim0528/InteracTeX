@@ -78,4 +78,14 @@ func TestRealIncludedChange(t *testing.T) {
 	if cd.File != "chap/intro.tex" || len(cd.Boxes) == 0 || cd.Boxes[0].Page != 1 {
 		t.Fatalf("changes = %+v", cd)
 	}
+	// Reverse search goes through the kept snapshot, outside the project dir.
+	pdf, _ := s.PDF()
+	if filepath.Dir(pdf) == p.Root {
+		t.Fatalf("PDF() = %q, want a kept copy", pdf)
+	}
+	bx := cd.Boxes[0]
+	rel, line, err := synctex.Bridge{}.Reverse(context.Background(), p, pdf, bx.Page, bx.X+bx.W/2, bx.Y+bx.H/2)
+	if err != nil || rel != "chap/intro.tex" || line < 3 || line > 5 {
+		t.Fatalf("Reverse via snapshot = %q:%d %v", rel, line, err)
+	}
 }

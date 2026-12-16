@@ -4,6 +4,7 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -77,6 +78,7 @@ type Session struct {
 	mapper  Mapper
 	setting string
 	kick    chan struct{}
+	keptDir string // temp dir holding the last good PDF + synctex file
 
 	mu        sync.Mutex
 	override  string
@@ -196,6 +198,10 @@ func (s *Session) setState(state string) {
 // Changes are polled every 150 ms and debounced 300 ms; only one build runs
 // at a time and changes during a build queue exactly one more.
 func (s *Session) Run(ctx context.Context) {
+	if dir, err := os.MkdirTemp("", "texview-*"); err == nil {
+		s.keptDir = dir
+		defer os.RemoveAll(dir)
+	}
 	stats := s.scan()
 	s.mu.Lock()
 	s.snap = s.readSources(stats)
@@ -340,14 +346,19 @@ func (s *Session) build(ctx context.Context) {
 	}
 
 	s.mu.Lock()
-	s.version++
-	s.pdfPath, s.pdfData = res.PDF, data
+	next := s.version + 1
+	s.mu.Unlock()
+	pdfPath := s.keep(res.PDF, data, next)
+
+	s.mu.Lock()
+	s.version = next
+	s.pdfPath, s.pdfData = pdfPath, data
 	old := s.snap
 	s.snap = cur
 	v := s.version
 	s.mu.Unlock()
 
-	changes := s.diff(ctx, old, cur, res.PDF, start)
+	changes := s.diff(ctx, old, cur, pdfPath, start)
 	s.finish(BuildData{OK: true, Version: v, Engine: engine, Problems: res.Problems}, "", changes...)
 	s.setState("idle")
 }
@@ -404,4 +415,36 @@ func (s *Session) diff(ctx context.Context, old, cur map[string][]string, pdf st
 		}
 	}
 	return out
+}
+
+// keep copies a good build's PDF and its synctex file into keptDir/v<N> and
+// returns the kept PDF path, so SyncTeX keeps answering for the PDF the
+// viewer shows even after a failed or running build rewrites the project's
+// synctex file. Synctex input paths are recorded absolute (MiKTeX) or
+// resolved against Root by the caller, so the copy's location is harmless.
+// Falls back to the project's own PDF if the copy cannot be made.
+func (s *Session) keep(pdf string, data []byte, version int) string {
+	if s.keptDir == "" {
+		return pdf
+	}
+	dir := filepath.Join(s.keptDir, fmt.Sprintf("v%d", version))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return pdf
+	}
+	kept := filepath.Join(dir, filepath.Base(pdf))
+	if err := os.WriteFile(kept, data, 0o600); err != nil {
+		return pdf
+	}
+	stem := strings.TrimSuffix(pdf, filepath.Ext(pdf))
+	for _, ext := range []string{".synctex.gz", ".synctex"} {
+		if b, err := os.ReadFile(stem + ext); err == nil {
+			if err := os.WriteFile(filepath.Join(dir, filepath.Base(stem)+ext), b, 0o600); err != nil {
+				return pdf
+			}
+			break
+		}
+	}
+	// Keep the previous version too: a reverse search may still be using it.
+	os.RemoveAll(filepath.Join(s.keptDir, fmt.Sprintf("v%d", version-2)))
+	return kept
 }

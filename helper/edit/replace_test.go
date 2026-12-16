@@ -117,3 +117,17 @@ func TestReplaceRangeEmptyDeletes(t *testing.T) {
 		t.Fatalf("got %q, want empty file", got)
 	}
 }
+
+func TestReplaceRangeEmptyFile(t *testing.T) {
+	p := write(t, "")
+	if err := ReplaceRange(p, LineRange{1, 1}, "", "hello\nworld"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, p); got != "hello\nworld" {
+		t.Fatalf("got %q", got)
+	}
+	p = write(t, "")
+	if err := ReplaceRange(p, LineRange{1, 1}, "not empty", "x"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("err = %v, want ErrConflict", err)
+	}
+}

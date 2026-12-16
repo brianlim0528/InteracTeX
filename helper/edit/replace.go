@@ -45,6 +45,10 @@ func ReplaceRange(path string, r LineRange, original, replacement string) error 
 		return err
 	}
 	lines, eol := SplitLines(data)
+	if len(lines) == 0 {
+		// An empty file is one empty line, as BlockAt shows it.
+		lines = []string{""}
+	}
 	if r.Start < 1 || r.End < r.Start {
 		return fmt.Errorf("invalid range %d-%d", r.Start, r.End)
 	}

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,10 +27,10 @@ import (
 )
 
 const (
-	cookieName  = "texview"
-	tokenHeader = "X-Texview-Token"
-	maxBody     = 1 << 20
-	contextN    = 2 // read-only lines shown above and below the block
+	cookiePrefix = "texview_"
+	tokenHeader  = "X-Texview-Token"
+	maxBody      = 1 << 20
+	contextN     = 2 // read-only lines shown above and below the block
 )
 
 type server struct {
@@ -65,7 +66,39 @@ func New(s *session.Session, b synctex.Bridge, token string) http.Handler {
 	authed.HandleFunc("POST /engine", sv.engine)
 	authed.HandleFunc("POST /hint", sv.hint)
 	mux.Handle("/", sv.auth(authed))
-	return mux
+	return hostCheck(mux)
+}
+
+// localPort is the port the request arrived on ("" if unknown).
+func localPort(r *http.Request) string {
+	addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return ""
+	}
+	_, port, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return ""
+	}
+	return port
+}
+
+// cookieName is per port: browsers scope cookies by host, not port, so two
+// helpers on 127.0.0.1 must not share one cookie name.
+func cookieName(r *http.Request) string {
+	return cookiePrefix + localPort(r)
+}
+
+// hostCheck rejects requests whose Host is not 127.0.0.1:<port> or
+// localhost:<port> for the port they arrived on (DNS-rebinding hardening).
+func hostCheck(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		port := localPort(r)
+		if port == "" || (r.Host != "127.0.0.1:"+port && r.Host != "localhost:"+port) {
+			jsonError(w, http.StatusForbidden, "bad host")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func randomHex(n int) string {
@@ -81,7 +114,7 @@ func equal(a, b string) bool {
 }
 
 func (sv *server) hasCookie(r *http.Request) bool {
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(cookieName(r))
 	return err == nil && equal(c.Value, sv.secret)
 }
 
@@ -127,7 +160,7 @@ func (sv *server) open(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     cookieName,
+		Name:     cookieName(r),
 		Value:    sv.secret,
 		Path:     "/",
 		HttpOnly: true,

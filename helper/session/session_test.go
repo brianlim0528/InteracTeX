@@ -53,6 +53,8 @@ func (f *fakeBuilder) Build(ctx context.Context, p project.Project, engine strin
 		return compile.Result{NoLatex: true, Engine: engine}
 	}
 	pdf := filepath.Join(p.Root, "main.pdf")
+	// Like a real engine, every run (even a failing one) rewrites the synctex file.
+	os.WriteFile(filepath.Join(p.Root, "main.synctex.gz"), []byte(fmt.Sprintf("sync-%d", n)), 0o644)
 	if f.fail != nil && f.fail(n) {
 		return compile.Result{Engine: engine, PDF: pdf, Problems: []compile.Problem{{File: "main.tex", Line: 1, Msg: "boom"}}}
 	}
@@ -176,7 +178,7 @@ func TestBuildsOnStart(t *testing.T) {
 	}
 	path, v := f.s.PDF()
 	data, v2 := f.s.PDFData()
-	if v != 1 || v2 != 1 || path != filepath.Join(f.p.Root, "main.pdf") || string(data) != "%PDF-1" {
+	if v != 1 || v2 != 1 || filepath.Base(path) != "main.pdf" || filepath.Dir(path) == f.p.Root || string(data) != "%PDF-1" {
 		t.Fatalf("PDF() = %q,%d PDFData = %q,%d", path, v, data, v2)
 	}
 }
@@ -351,4 +353,36 @@ func TestSubscribeReplaysState(t *testing.T) {
 	if e1.Type != "status" || e1.Data.(StatusData).State != "idle" || e2.Type != "build" || !e2.Data.(BuildData).OK {
 		t.Fatalf("replay = %+v, %+v", e1, e2)
 	}
+}
+
+// TestSynctexSnapshot: the PDF path used for SyncTeX points at a kept copy
+// of the last good build's PDF and synctex file, which a later failed build
+// (overwriting main.synctex.gz in the project) does not touch.
+func TestSynctexSnapshot(t *testing.T) {
+	b := &fakeBuilder{fail: func(n int) bool { return n == 2 }}
+	f := setup(t, b, "")
+	f.next(t, 3*time.Second, isBuild)
+	path, _ := f.s.PDF()
+	kept := filepath.Join(filepath.Dir(path), "main.synctex.gz")
+	check := func(wantSync string) {
+		t.Helper()
+		if got, _ := os.ReadFile(path); string(got) != "%PDF-1" {
+			t.Fatalf("kept PDF = %q", got)
+		}
+		if got, _ := os.ReadFile(kept); string(got) != wantSync {
+			t.Fatalf("kept synctex = %q, want %q", got, wantSync)
+		}
+	}
+	check("sync-1")
+	write(t, filepath.Join(f.p.Root, "main.tex"), "broken\n")
+	if e := f.next(t, 3*time.Second, isBuild); e.Data.(BuildData).OK {
+		t.Fatal("second build should fail")
+	}
+	if got, _ := os.ReadFile(filepath.Join(f.p.Root, "main.synctex.gz")); string(got) != "sync-2" {
+		t.Fatalf("project synctex = %q (fake should have overwritten it)", got)
+	}
+	if p2, _ := f.s.PDF(); p2 != path {
+		t.Fatalf("PDF path changed after failed build: %q -> %q", path, p2)
+	}
+	check("sync-1")
 }
