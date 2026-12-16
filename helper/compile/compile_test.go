@@ -232,3 +232,15 @@ func TestCancelStopsBuild(t *testing.T) {
 		t.Fatalf("cancel not honoured: %+v after %v", res, time.Since(start))
 	}
 }
+
+func TestInstalled(t *testing.T) {
+	r := Runner{LookPath: func(name string) (string, error) {
+		if name == "xelatex" {
+			return "", errors.New("not found")
+		}
+		return "/bin/" + name, nil
+	}}
+	if got := r.Installed(); len(got) != 2 || got[0] != "pdflatex" || got[1] != "lualatex" {
+		t.Fatalf("Installed = %v", got)
+	}
+}

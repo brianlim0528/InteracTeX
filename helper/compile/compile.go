@@ -249,3 +249,24 @@ func mirrorDirs(root, out string) error {
 		return os.MkdirAll(filepath.Join(out, rel), 0o700)
 	})
 }
+
+// Engines are the engines InteracTeX can run, in the order of preference
+// when falling back.
+var Engines = []string{"pdflatex", "xelatex", "lualatex"}
+
+// Installed lists the engines found on PATH (a lookup per engine, so it is
+// cheap enough to ask before every build and notices an install made while
+// the viewer runs).
+func (r Runner) Installed() []string {
+	lookPath := r.LookPath
+	if lookPath == nil {
+		lookPath = exec.LookPath
+	}
+	var out []string
+	for _, e := range Engines {
+		if _, err := lookPath(e); err == nil {
+			out = append(out, e)
+		}
+	}
+	return out
+}

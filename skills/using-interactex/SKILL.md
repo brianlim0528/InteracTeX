@@ -50,7 +50,7 @@ the tools. When they ask to change one, tell them the name and where it lives.
 
 | Setting | Values (default first) | Effect |
 |---|---|---|
-| `engine` | `pdflatex`, `xelatex`, `lualatex` | Default engine. A `% !TEX program = xelatex` line at the top of the main file overrides it, and the toolbar's engine menu overrides both for one viewer. Suggest the magic comment when a document needs a particular engine (fontspec, unicode-math: xelatex or lualatex). |
+| `engine` | `pdflatex`, `xelatex`, `lualatex` | Default engine. A `% !TEX program = xelatex` line at the top of the main file overrides it, and the toolbar's engine menu overrides both for one viewer. Suggest the magic comment when a document needs a particular engine (fontspec, unicode-math: xelatex or lualatex). The viewer greys out engines that are not installed, uses an installed one when only the setting names a missing engine, and refuses to build when the document's `% !TEX program` line names one: then the person must install it (MiKTeX Console, or `tlmgr` in TeX Live) or change the line. |
 | `autoOpen` | `when I ask`, `when I work on a LaTeX document` | Whether you open viewers on your own. The `open` tool's description says which is on. |
 | `idleMinutes` | `180` (0 = never) | Minutes a viewer the person opened or asked for stays with no window showing it. |
 | `autoIdleMinutes` | `10` (0 = never) | The same for viewers you opened on your own. |

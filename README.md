@@ -142,6 +142,12 @@ plugin.
 - **Engine**, by precedence: the engine picker in the viewer's toolbar (for
   this session) > a `% !TEX program = xelatex` magic comment in the main
   file > the plugin setting [`engine`](#settings) > `pdflatex`.
+  Before every build the viewer checks which of the three engines are on your
+  PATH: missing ones are greyed out in the menu as "(not installed)". If only
+  the setting or the default names a missing engine, an installed one is used
+  instead (the toolbar says so); if the document's `% !TEX program` line names
+  it, the build stops with a message saying which engine to install. With none
+  of the three found, the viewer shows how to install MiKTeX or TeX Live.
 - Build files (`.aux`, `.log`, `.synctex.gz`, the PDF) go to a temporary
   folder, not next to your main file: your project folder stays as you left
   it. The folder is removed when the viewer closes (or, if it was killed, by

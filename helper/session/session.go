@@ -65,6 +65,12 @@ type BuildData struct {
 	Version  int               `json:"version"`
 	Engine   string            `json:"engine"`
 	Problems []compile.Problem `json:"problems"`
+	// Installed lists the engines found on PATH (the toolbar marks the
+	// others); nil when the builder cannot tell.
+	Installed []string `json:"installed,omitempty"`
+	// Note explains a substitution, e.g. the default engine is missing and
+	// another installed one was used.
+	Note string `json:"note,omitempty"`
 }
 
 // ChangesData lists PDF regions changed in one source file by the last
@@ -76,6 +82,10 @@ type ChangesData struct {
 	By      string        `json:"by"`
 	Version int           `json:"version"`
 }
+
+// installer is a Builder that can say which engines are installed
+// (compile.Runner can).
+type installer interface{ Installed() []string }
 
 // Builder compiles a project (compile.Runner).
 type Builder interface {
@@ -417,8 +427,43 @@ func (s *Session) build(ctx context.Context) {
 	mainSrc, _ := os.ReadFile(s.p.Main)
 
 	s.mu.Lock()
-	engine := project.ChooseEngine(s.override, project.EngineFromMagic(mainSrc), s.setting)
+	override, setting := s.override, s.setting
 	s.mu.Unlock()
+	magic := project.EngineFromMagic(mainSrc)
+	engine := project.ChooseEngine(override, magic, setting)
+
+	// Which engines are installed decides what happens to a missing one.
+	var installed []string
+	note := ""
+	if in, ok := s.builder.(installer); ok {
+		installed = in.Installed()
+		if len(installed) == 0 {
+			s.finish(BuildData{Engine: engine, Problems: []compile.Problem{{Msg: "no LaTeX engine (pdflatex, xelatex, lualatex) was found: install MiKTeX or TeX Live"}}}, "nolatex")
+			return
+		}
+		if !slices.Contains(installed, engine) {
+			if engine == override || engine == magic {
+				// Asked for by the toolbar or the document itself: another
+				// engine would likely fail on it (fontspec needs xelatex or
+				// lualatex), so say what is missing and keep the last PDF.
+				src := "the toolbar"
+				if engine == magic && engine != override {
+					src = "the % !TEX program line of " + filepath.Base(s.p.Main)
+				}
+				s.mu.Lock()
+				v := s.version
+				s.mu.Unlock()
+				s.finish(BuildData{Version: v, Engine: engine, Installed: installed, Problems: []compile.Problem{{
+					Msg: fmt.Sprintf("%s is not installed (chosen by %s). Installed: %s. Install %s with your LaTeX distribution, or pick another engine.",
+						engine, src, strings.Join(installed, ", "), engine),
+				}}}, "idle")
+				return
+			}
+			// Only the setting or the built-in default: use one that works.
+			note = fmt.Sprintf("%s is not installed; using %s.", engine, installed[0])
+			engine = installed[0]
+		}
+	}
 
 	s.setState("compiling")
 	res := s.builder.Build(ctx, s.p, engine)
@@ -426,7 +471,7 @@ func (s *Session) build(ctx context.Context) {
 		return
 	}
 	if res.NoLatex {
-		s.finish(BuildData{Engine: engine, Problems: res.Problems}, "nolatex")
+		s.finish(BuildData{Engine: engine, Installed: installed, Problems: res.Problems}, "nolatex")
 		return
 	}
 	var data []byte
@@ -441,7 +486,7 @@ func (s *Session) build(ctx context.Context) {
 		s.mu.Lock()
 		v := s.version
 		s.mu.Unlock()
-		s.finish(BuildData{Version: v, Engine: engine, Problems: res.Problems}, "idle")
+		s.finish(BuildData{Version: v, Engine: engine, Installed: installed, Note: note, Problems: res.Problems}, "idle")
 		return
 	}
 
@@ -472,7 +517,7 @@ func (s *Session) build(ctx context.Context) {
 
 	// The viewer reloads on the build event; SyncTeX is slow (a process per
 	// sample), so the highlights follow once mapped, tagged with version v.
-	s.finish(BuildData{OK: true, Version: v, Engine: engine, Problems: res.Problems}, "idle")
+	s.finish(BuildData{OK: true, Version: v, Engine: engine, Installed: installed, Note: note, Problems: res.Problems}, "idle")
 	changes := s.diff(ctx, old, cur, pdfPath, func(rel string) string { return s.claimHint(rel, start) })
 	if ctx.Err() != nil {
 		return

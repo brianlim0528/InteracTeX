@@ -388,8 +388,11 @@ function renderState() {
   ui.buildBad.toggleAttribute('hidden', icon !== 'bad');
   ui.build.dataset.tip = tip;
   ui.build.setAttribute('aria-label', tip);
-  ui.state.textContent = warning ? `⚠ ${warning}` : '';
-  ui.state.title = warning;
+  // A standing warning first; else a note about the build (an engine that
+  // is not installed was replaced).
+  const note = lastBuild && lastBuild.note;
+  ui.state.textContent = warning ? `⚠ ${warning}` : note ? `ⓘ ${note}` : '';
+  ui.state.title = warning || note || '';
 
   if (status === 'nolatex') {
     showMessage(`<p><b>No LaTeX installation was found.</b></p>
@@ -442,6 +445,7 @@ function onBuild(b) {
   lastBuild = b;
   for (const f of tv.buildListeners) f(b);
   loadDoc(); // files may have been added or removed
+  markEngines(b.installed);
   if (b.engine) ui.engine.value = b.engine;
   renderProblems(b);
   if (b.version > latestVersion) latestVersion = b.version;
@@ -564,6 +568,17 @@ function setZoom(z) {
 $('zoom-in').addEventListener('click', () => setZoom(zoom * 1.2));
 $('zoom-out').addEventListener('click', () => setZoom(zoom / 1.2));
 $('zoom-fit').addEventListener('click', () => setZoom(1));
+
+// markEngines greys out the engines the helper did not find on PATH (it
+// checks before every build, so an install shows up on the next one).
+function markEngines(installed) {
+  if (!Array.isArray(installed)) return; // the helper could not tell
+  for (const o of ui.engine.options) {
+    const missing = !installed.includes(o.value);
+    o.disabled = missing;
+    o.textContent = missing ? `${o.value} (not installed)` : o.value;
+  }
+}
 
 ui.engine.addEventListener('change', async () => {
   const engine = ui.engine.value.toLowerCase();

@@ -108,6 +108,14 @@ type fixture struct {
 
 func setup(t *testing.T, b *fakeBuilder, setting string) *fixture {
 	t.Helper()
+	f := setupWith(t, b, setting)
+	f.b = b
+	return f
+}
+
+// setupWith runs a session on any Builder (fixture.b stays nil).
+func setupWith(t *testing.T, b Builder, setting string) *fixture {
+	t.Helper()
 	root := filepath.Join(t.TempDir(), "my paper")
 	os.MkdirAll(filepath.Join(root, "chap"), 0o755)
 	os.MkdirAll(filepath.Join(root, ".git"), 0o755)
@@ -129,7 +137,7 @@ func setup(t *testing.T, b *fakeBuilder, setting string) *fixture {
 		}
 		cancelSub()
 	})
-	return &fixture{p: p, b: b, m: m, s: s, ev: ev}
+	return &fixture{p: p, m: m, s: s, ev: ev}
 }
 
 func write(t *testing.T, path, s string) {
@@ -604,4 +612,54 @@ func TestPending(t *testing.T) {
 	if f.s.Pending() {
 		t.Fatal("still pending after the edit was built")
 	}
+}
+
+// installedBuilder is a fakeBuilder that reports which engines exist.
+type installedBuilder struct {
+	*fakeBuilder
+	have []string
+}
+
+func (b installedBuilder) Installed() []string { return b.have }
+
+func TestMissingEngines(t *testing.T) {
+	// The default (pdflatex) is missing: another installed engine is used,
+	// with a note.
+	var fb *fakeBuilder
+	t.Run("default falls back", func(t *testing.T) {
+		fb = &fakeBuilder{}
+		f := setupWith(t, installedBuilder{fb, []string{"xelatex", "lualatex"}}, "")
+		d := f.next(t, 3*time.Second, isBuild).Data.(BuildData)
+		if d.Engine != "xelatex" || !strings.Contains(d.Note, "pdflatex is not installed; using xelatex") || len(d.Installed) != 2 {
+			t.Fatalf("fallback: %+v", d)
+		}
+	})
+	// The document asks for a missing engine: no build with another one.
+	t.Run("document engine missing", func(t *testing.T) {
+		fb = &fakeBuilder{}
+		f := setupWith(t, installedBuilder{fb, []string{"pdflatex"}}, "")
+		write(t, filepath.Join(f.p.Root, "main.tex"), "% !TEX program = xelatex\nl1\n")
+		for {
+			d := f.next(t, 3*time.Second, isBuild).Data.(BuildData)
+			if d.Engine != "xelatex" {
+				continue // the first build, before the edit
+			}
+			if d.OK || len(d.Problems) != 1 || !strings.Contains(d.Problems[0].Msg, "xelatex is not installed (chosen by the % !TEX program line of main.tex). Installed: pdflatex") {
+				t.Fatalf("missing magic engine: %+v", d)
+			}
+			break
+		}
+		for _, c := range fb.Calls() {
+			if c.engine == "xelatex" {
+				t.Fatal("built with a missing engine")
+			}
+		}
+	})
+	// None at all: the no-LaTeX state.
+	t.Run("none installed", func(t *testing.T) {
+		f := setupWith(t, installedBuilder{&fakeBuilder{}, nil}, "")
+		f.next(t, 3*time.Second, func(e Event) bool {
+			return e.Type == "status" && e.Data.(StatusData).State == "nolatex"
+		})
+	})
 }
