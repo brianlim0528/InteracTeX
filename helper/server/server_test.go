@@ -935,3 +935,86 @@ func TestSwitchRoute(t *testing.T) {
 		t.Fatalf("switch: %d %s", code, b)
 	}
 }
+
+// readEvent reads events until one of the given type and returns its data.
+func readEvent(t *testing.T, br *bufio.Reader, typ string) string {
+	t.Helper()
+	for {
+		l, err := br.ReadString('\n')
+		if err != nil {
+			t.Fatalf("no %s event: %v", typ, err)
+		}
+		if strings.TrimSpace(l) == "event: "+typ {
+			d, _ := br.ReadString('\n')
+			return strings.TrimPrefix(strings.TrimSpace(d), "data: ")
+		}
+	}
+}
+
+// The folder button in one window must not drop another window's unapplied
+// edits: the dialog is refused (before it opens, and again after it closes)
+// and the other window's Apply flashes.
+func TestPickWaitsForOtherWindows(t *testing.T) {
+	e := setup(t)
+	other := filepath.Join(e.p.Root, "other.tex")
+	os.WriteFile(other, []byte("\\documentclass{article}\\begin{document}Other\\end{document}\n"), 0o644)
+	switched := false
+	sw := func(path string) (*session.Session, error) {
+		switched = true
+		np, err := project.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		return session.New(np, okBuilder{}, synctex.Bridge{}, ""), nil
+	}
+	ts := httptest.NewServer(New(e.s, synctex.Bridge{}, token, Options{Switch: sw}))
+	defer ts.Close()
+	post := func(route, body string) (int, string) {
+		req, _ := http.NewRequest("POST", ts.URL+route, strings.NewReader(body))
+		req.Header.Set("X-Texview-Token", token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	old := pickFile
+	defer func() { pickFile = old }()
+	dialogs := 0
+	pickFile = func(context.Context, string) (string, error) { dialogs++; return other, nil }
+
+	_, brA, closeA := openPage(t, ts.URL)
+	defer closeA()
+	idB, brB, closeB := openPage(t, ts.URL)
+	defer closeB()
+	post("/unapplied", fmt.Sprintf(`{"page":%q,"dirty":true}`, idB))
+	for readEvent(t, brA, "othersUnapplied") != `{"n":1}` {
+	}
+
+	if code, b := post("/pick", "{}"); code != http.StatusConflict || !strings.Contains(b, "another window") {
+		t.Fatalf("pick with a dirty window: %d %s", code, b)
+	}
+	if dialogs != 0 || switched {
+		t.Fatalf("dialog opened %d times, switched %v", dialogs, switched)
+	}
+	readEvent(t, brB, "flashApply")
+
+	// Edits made while the dialog is open also stop the switch.
+	post("/unapplied", fmt.Sprintf(`{"page":%q,"dirty":false}`, idB))
+	pickFile = func(context.Context, string) (string, error) {
+		dialogs++
+		post("/unapplied", fmt.Sprintf(`{"page":%q,"dirty":true}`, idB))
+		return other, nil
+	}
+	if code, _ := post("/pick", "{}"); code != http.StatusConflict || dialogs != 1 || switched {
+		t.Fatalf("dirty during dialog: %d, dialogs %d, switched %v", code, dialogs, switched)
+	}
+
+	post("/unapplied", fmt.Sprintf(`{"page":%q,"dirty":false}`, idB))
+	pickFile = func(context.Context, string) (string, error) { return other, nil }
+	if code, b := post("/pick", "{}"); code != 200 || !switched {
+		t.Fatalf("clean pick: %d %s", code, b)
+	}
+}

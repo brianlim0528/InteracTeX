@@ -265,6 +265,8 @@ func (sv *server) events(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-ended: // switched to another main file; the client reconnects
 			return
+		case n := <-pg.others:
+			fmt.Fprintf(w, "event: othersUnapplied\ndata: {\"n\":%d}\n\n", n)
 		case <-pg.poke:
 			fmt.Fprint(w, "event: flashApply\ndata: {}\n\n")
 		case <-ping.C:
@@ -677,6 +679,11 @@ func (sv *server) pick(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer sv.swMu.Unlock()
+	// Another window's unapplied edits would be lost when every window
+	// reloads for the new file: refuse, and flash their Apply buttons.
+	if sv.refuseUnapplied(w) {
+		return
+	}
 	cur := sv.sess().Project()
 	path, err := pickFile(r.Context(), cur.Root)
 	if err != nil {
@@ -691,11 +698,29 @@ func (sv *server) pick(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "not a .tex file: "+path)
 		return
 	}
+	if sv.refuseUnapplied(w) { // edits made while the dialog was open
+		return
+	}
 	if filepath.Clean(path) == filepath.Clean(cur.Main) {
 		writeJSON(w, http.StatusOK, map[string]any{"main": cur.Main, "same": true})
 		return
 	}
 	sv.doSwitch(w, path)
+}
+
+// refuseUnapplied answers 409 {error, unapplied} and flashes the Apply
+// buttons when a page holds unapplied edits.
+func (sv *server) refuseUnapplied(w http.ResponseWriter) bool {
+	n := sv.pages.status().Unapplied
+	if n == 0 {
+		return false
+	}
+	sv.pages.flashDirty()
+	writeJSON(w, http.StatusConflict, map[string]any{
+		"error":     "another window has unapplied edits: apply or discard them first",
+		"unapplied": n,
+	})
+	return true
 }
 
 // doSwitch replaces the session with one for path and answers {main}.

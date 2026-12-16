@@ -35,6 +35,8 @@ let visited = new Set();   // indexes of changeList stepped to with ‹ ›
 let sinceBase = 0;         // PDF version seen before the TeX view, while its edits are not all built
 let pageId = '';           // this page's id at the helper (for /unapplied)
 let reportedDirty = null;  // what the helper last heard about unapplied edits
+let othersDirty = 0;       // other windows of this viewer holding unapplied edits
+const OTHERS_MSG = 'Another window of this viewer has unapplied edits: apply or discard them there first.';
 let sessionGen = null;     // the helper's session number (changes when another main file is opened)
 let live = [];             // highlights still fading: [{page, box, by, t0}]
 
@@ -471,6 +473,11 @@ function connect() {
   es.addEventListener('build', (e) => onBuild(JSON.parse(e.data)));
   // Claude tried to close this viewer while it holds unapplied edits.
   es.addEventListener('flashApply', () => { tv.unapplied.some((f) => f()); });
+  // How many other windows hold unapplied edits (the folder button waits).
+  es.addEventListener('othersUnapplied', (e) => {
+    othersDirty = JSON.parse(e.data).n || 0;
+    if (!othersDirty && ui.state.textContent === OTHERS_MSG) ui.state.textContent = '';
+  });
   es.addEventListener('changes', (e) => {
     const c = JSON.parse(e.data);
     enqueue(() => drawChanges(c));
@@ -513,12 +520,19 @@ ui.openFile.addEventListener('click', async () => {
   // Unapplied edits (TeX view or popup; the icon is grey): don't switch;
   // their Apply flashes.
   if (tv.unapplied.some((f) => f())) return;
+  // ...or another window's: switching reloads every window, losing them.
+  if (othersDirty) {
+    ui.state.textContent = OTHERS_MSG;
+    fetch('/flash-apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+    return;
+  }
   ui.openFile.disabled = true;
   const tip = ui.openFile.dataset.tip;
   ui.openFile.dataset.tip = 'Choose a file in the dialog that opened…';
   try {
     const res = await fetch('/pick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     const d = await res.json().catch(() => ({}));
+    if (res.status === 409 && d.unapplied) { ui.state.textContent = OTHERS_MSG; return; }
     if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
     if (d.main && !d.same) location.reload();
   } catch (e) {
@@ -595,8 +609,9 @@ setInterval(() => {
       body: JSON.stringify({ page: pageId, dirty: blocked }),
     }).catch(() => { reportedDirty = null; });
   }
-  ui.openFile.classList.toggle('blocked', blocked);
-  ui.openFile.dataset.tip = blocked ? 'Apply your edits first to open another file' : 'Open another main .tex file';
+  ui.openFile.classList.toggle('blocked', blocked || othersDirty > 0);
+  ui.openFile.dataset.tip = blocked ? 'Apply your edits first to open another file'
+    : othersDirty ? 'Another window of this viewer has unapplied edits' : 'Open another main .tex file';
 }, 250);
 
 // Open in browser: the helper opens this viewer in the system's default

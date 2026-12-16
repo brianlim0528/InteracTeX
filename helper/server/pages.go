@@ -17,8 +17,9 @@ type pages struct {
 }
 
 type page struct {
-	dirty bool
-	poke  chan struct{} // asks the page to flash its Apply buttons
+	dirty  bool
+	poke   chan struct{} // asks the page to flash its Apply buttons
+	others chan int      // latest count of OTHER pages holding unapplied edits
 }
 
 func newPages(limit time.Duration) *pages {
@@ -27,9 +28,10 @@ func newPages(limit time.Duration) *pages {
 
 func (ps *pages) add() (string, *page) {
 	id := randomHex(8)
-	pg := &page{poke: make(chan struct{}, 1)}
+	pg := &page{poke: make(chan struct{}, 1), others: make(chan int, 1)}
 	ps.mu.Lock()
 	ps.m[id] = pg
+	ps.tellLocked()
 	ps.mu.Unlock()
 	return id, pg
 }
@@ -40,6 +42,7 @@ func (ps *pages) remove(id string) {
 	if len(ps.m) == 0 {
 		ps.emptySince = time.Now()
 	}
+	ps.tellLocked()
 	ps.mu.Unlock()
 }
 
@@ -47,10 +50,33 @@ func (ps *pages) setDirty(id string, dirty bool) bool {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	pg, ok := ps.m[id]
-	if ok {
+	if ok && pg.dirty != dirty {
 		pg.dirty = dirty
+		ps.tellLocked()
 	}
 	return ok
+}
+
+// tellLocked gives every page the number of other pages holding unapplied
+// edits (its folder button waits for them). Only the latest count is kept.
+func (ps *pages) tellLocked() {
+	total := 0
+	for _, pg := range ps.m {
+		if pg.dirty {
+			total++
+		}
+	}
+	for _, pg := range ps.m {
+		n := total
+		if pg.dirty {
+			n--
+		}
+		select {
+		case <-pg.others:
+		default:
+		}
+		pg.others <- n
+	}
 }
 
 // status is what /status answers.
