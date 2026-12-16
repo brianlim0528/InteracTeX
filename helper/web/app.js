@@ -10,6 +10,9 @@ const ui = {
   spinner: $('spinner'), state: $('state'), message: $('message'),
   errorbar: $('errorbar'), errorToggle: $('errorbar-toggle'), problems: $('problems'),
   changes: $('changes'), chgLabel: $('chg-label'), engine: $('engine'),
+  conn: $('conn'), build: $('build'), buildOk: $('build-ok'), buildBad: $('build-bad'),
+  doc: $('doc'), docName: $('doc-name'), docMore: $('doc-more'), openFile: $('open-file'),
+  zoomFit: $('zoom-fit'),
 };
 
 const FADE_MS = 10000;
@@ -27,8 +30,10 @@ let lastBuild = null;
 let status = 'connecting';
 let warning = '';          // standing notice from the helper (e.g. truncated scan)
 let changeList = [];       // [{page, box, by}] changed since seenVersion
-let seenVersion = 0;       // PDF version the counter counts from (✓ moves it)
+let seenVersion = 0;       // PDF version the counter counts from
 let changeIdx = -1;
+let visited = new Set();   // indexes of changeList stepped to with ‹ ›
+let sessionGen = null;     // the helper's session number (changes when another main file is opened)
 let live = [];             // highlights still fading: [{page, box, by, t0}]
 
 // Public contract for editor.js (Task 10).
@@ -42,6 +47,9 @@ const tv = window.texview = {
     return { page, x: (clientX - r.left) * sz.w / r.width, y: (clientY - r.top) * sz.h / r.height };
   },
   openEditor: null, // set by editor.js
+  // Functions that return true while an editor holds unapplied edits
+  // (asked before opening another main file).
+  unapplied: [],
   buildListeners: [], // called with each build event (source view reloads)
   statusListeners: [], // called with each status event ({state, warning})
   // showBox scrolls the PDF to a SyncTeX box and flashes it (source -> PDF).
@@ -190,6 +198,8 @@ async function show(d) {
   pagesEl.replaceWith(box);
   pagesEl = box;
   tv.scale = scale;
+  // PDF points are 1/72 in, CSS pixels 1/96: 100% is the paper's real size.
+  ui.zoomFit.textContent = `${Math.round(scale * 72 / 96 * 100)}%`;
   tv.pageSizes = sizes;
   restoreAnchor(anchor);
   observer = new IntersectionObserver((entries) => {
@@ -296,7 +306,8 @@ function drawChanges(c) {
 
 // countChanges lists, for the ‹ n changes › counter, every place that
 // changed since the PDF version marked as seen (seenVersion), across any
-// number of builds, located in the PDF on screen. ✓ marks them all seen.
+// number of builds, located in the PDF on screen. Stepping to every one of
+// them with ‹ › marks them seen: the next build counts afresh.
 async function countChanges() {
   if (!loadedVersion) return;
   if (!seenVersion) seenVersion = loadedVersion;
@@ -323,13 +334,7 @@ async function countChanges() {
     }
   }
   changeIdx = -1;
-  renderChanges();
-}
-
-function markSeen() {
-  seenVersion = loadedVersion;
-  changeList = [];
-  changeIdx = -1;
+  visited = new Set();
   renderChanges();
 }
 
@@ -347,6 +352,9 @@ function jumpChange(step) {
   const c = changeList[changeIdx];
   scrollToBox(c.page, c.box);
   addHighlight(c.page, c.box, c.by);
+  visited.add(changeIdx);
+  // All seen: the list stays until the next build, which counts from here.
+  if (visited.size === n) seenVersion = loadedVersion;
   renderChanges();
 }
 
@@ -362,16 +370,27 @@ function esc(s) {
 }
 
 function renderState() {
-  ui.spinner.hidden = status !== 'compiling';
-  let text;
-  if (status === 'connecting') text = 'Connecting…';
-  else if (status === 'disconnected') text = 'Disconnected from texview helper';
-  else if (status === 'compiling') text = 'Compiling…';
-  else if (status === 'nolatex') text = 'LaTeX not found';
-  else if (lastBuild && !lastBuild.ok) text = 'Build failed';
-  else if (lastBuild) text = `Up to date (${lastBuild.engine})`;
-  else text = 'Waiting for first build…';
-  ui.state.textContent = warning ? `${text} — ⚠ ${warning}` : text;
+  // Globe: is the viewer connected to the helper?
+  const conn = status === 'disconnected' ? 'off' : status === 'connecting' ? 'wait' : 'on';
+  ui.conn.className = `tb-ind conn-${conn}`;
+  const connTip = { on: 'texview connected', off: 'texview disconnected', wait: 'Connecting to texview…' }[conn];
+  ui.conn.dataset.tip = connTip;
+  ui.conn.setAttribute('aria-label', connTip);
+  // Build: spinner while compiling (or before the first build), green check
+  // when the last build worked, red X when it failed.
+  let icon, tip;
+  if (status === 'compiling') [icon, tip] = ['spin', 'Compiling…'];
+  else if (status === 'nolatex') [icon, tip] = ['bad', 'LaTeX not found'];
+  else if (lastBuild && !lastBuild.ok) [icon, tip] = ['bad', 'Build failed (click for details)'];
+  else if (lastBuild) [icon, tip] = ['ok', `Rendered successfully (${lastBuild.engine})`];
+  else [icon, tip] = ['spin', status === 'disconnected' ? 'No build yet' : 'Waiting for the first build…'];
+  ui.spinner.hidden = icon !== 'spin';
+  // (SVG elements have no .hidden property: set the attribute)
+  ui.buildOk.toggleAttribute('hidden', icon !== 'ok');
+  ui.buildBad.toggleAttribute('hidden', icon !== 'bad');
+  ui.build.dataset.tip = tip;
+  ui.build.setAttribute('aria-label', tip);
+  ui.state.textContent = warning ? `⚠ ${warning}` : '';
   ui.state.title = warning;
 
   if (status === 'nolatex') {
@@ -424,6 +443,7 @@ function renderProblems(b) {
 function onBuild(b) {
   lastBuild = b;
   for (const f of tv.buildListeners) f(b);
+  loadDoc(); // files may have been added or removed
   if (b.engine) ui.engine.value = b.engine;
   renderProblems(b);
   if (b.version > latestVersion) latestVersion = b.version;
@@ -433,6 +453,14 @@ function onBuild(b) {
 
 function connect() {
   const es = new EventSource('/events');
+  // The helper numbers its session; another number (another main file was
+  // opened, from here or another window) means a different document: reload.
+  es.addEventListener('session', (e) => {
+    const g = JSON.parse(e.data).gen;
+    if (sessionGen !== null && g !== sessionGen) location.reload();
+    sessionGen = g;
+    loadDoc();
+  });
   es.addEventListener('status', (e) => {
     const st = JSON.parse(e.data);
     status = st.state;
@@ -456,13 +484,62 @@ function connect() {
 
 // ---------- toolbar ----------
 
+// loadDoc shows the main file's name and how many other .tex files the
+// project has: "main.tex (+2 more)"; hover lists them all.
+async function loadDoc() {
+  try {
+    const res = await fetch('/files', { cache: 'no-store' });
+    if (!res.ok) return;
+    const d = await res.json();
+    const name = d.main.split('/').pop();
+    // Only the files the document uses (\input, \include, ...), not every .tex in the folder.
+    const others = (d.used || [d.main]).filter((f) => f !== d.main);
+    $('doc-name-text').textContent = name;
+    ui.docMore.hidden = !others.length;
+    ui.docMore.textContent = `(+${others.length} more)`;
+    const tip = others.length ? [`${d.main} (main)`, ...others].join('\n') : d.main;
+    ui.docName.dataset.tip = tip;
+    ui.docMore.dataset.tip = tip;
+    document.title = `${name} — texview`;
+  } catch {
+    // keep what is shown
+  }
+}
+
+// The folder button opens the system's file dialog (shown by the helper,
+// which can see real paths) to choose another main .tex file.
+ui.openFile.addEventListener('click', async () => {
+  if (tv.unapplied.some((f) => f()) &&
+      !confirm('You have unapplied edits. Open another file anyway (they are dropped)?')) return;
+  ui.openFile.disabled = true;
+  const tip = ui.openFile.dataset.tip;
+  ui.openFile.dataset.tip = 'Choose a file in the dialog that opened…';
+  try {
+    const res = await fetch('/pick', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+    if (d.main && !d.same) location.reload();
+  } catch (e) {
+    ui.state.textContent = `Could not open another file: ${e.message}`;
+  } finally {
+    ui.openFile.disabled = false;
+    ui.openFile.dataset.tip = tip;
+  }
+});
+
+// The red X opens the problem list, like the error bar does.
+ui.buildBad.addEventListener('click', () => {
+  if (ui.errorbar.hidden) return;
+  ui.problems.hidden = false;
+  if (lastBuild) renderProblems(lastBuild);
+});
+
 ui.errorToggle.addEventListener('click', () => {
   ui.problems.hidden = !ui.problems.hidden;
   if (lastBuild) renderProblems(lastBuild);
 });
 $('chg-prev').addEventListener('click', () => jumpChange(-1));
 $('chg-next').addEventListener('click', () => jumpChange(1));
-$('chg-seen').addEventListener('click', markSeen);
 
 function setZoom(z) {
   zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));

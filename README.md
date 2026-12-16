@@ -9,9 +9,17 @@ beside the chat.
   recompiles and refreshes the PDF, keeping your scroll position.
 - **Change highlights.** The regions that changed glow and fade out over
   about 10 seconds. Edits Claude made are tinted differently from other
-  edits. The toolbar's "‹ N changes ›" counts every place changed since you
-  last pressed ✓ (across any number of builds) and jumps between them; ✓
-  marks them seen and starts the count again.
+  edits. The toolbar's "‹ N changes ›" counts every place changed (across
+  any number of builds) and jumps between them; once you have stepped to
+  each of them, the next build starts the count again.
+- **Toolbar.** On the left: a folder button that opens your system's file
+  dialog to switch to another main `.tex` file, the main file's name (with
+  "(+N more)" for the files it `\input`s or `\include`s; hover to list them),
+  a globe that is green while the viewer is connected to texview (red when
+  not), and the build state: a spinner while compiling, a green check when
+  the last build worked, a red X when it failed (click it for the problems).
+  On the right: the change counter, the PDF / TeX switch, zoom (the middle
+  shows the zoom level; click it to fit the width) and the engine.
 - **Select and copy.** Drag over the PDF to select text and copy it, as in any
   PDF viewer.
 - **Double-click to edit.** Double-click any spot in the PDF and a small editor opens

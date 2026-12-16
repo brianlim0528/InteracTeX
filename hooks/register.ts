@@ -133,16 +133,41 @@ async function readFirstLine($: $, child: Helper['child']): Promise<{ line?: str
 // drain keeps reading the child's output so its pipes never fill, and
 // marks the helper dead when it exits.
 async function drain($: $, h: Helper): Promise<void> {
+  let out = ''
   try {
     for (;;) {
       const piece = await $.process.read({ token: h.child })
       if ('exit' in piece) break
+      if (!('text' in piece) || piece.stream === 'stderr') continue
+      out += piece.text
+      for (let nl = out.indexOf('\n'); nl >= 0; nl = out.indexOf('\n')) {
+        switched(h, out.slice(0, nl).trim())
+        out = out.slice(nl + 1)
+      }
     }
   } catch {
     // token ended
   }
   h.isAlive = false
   if (helpers.get(norm(h.main)) === h) helpers.delete(norm(h.main))
+}
+
+// switched follows the viewer's folder button: the helper prints
+// {"switched":true,"main":...,"root":...} when the user opens another main
+// file, and the helper is re-keyed under it.
+function switched(h: Helper, line: string): void {
+  let info: { switched?: boolean; main?: string; root?: string }
+  try {
+    info = JSON.parse(line)
+  } catch {
+    return
+  }
+  if (!info.switched || !info.main) return
+  if (helpers.get(norm(h.main)) === h) helpers.delete(norm(h.main))
+  h.main = info.main
+  h.root = norm(info.root || dirname(info.main))
+  const other = helpers.get(norm(h.main))
+  if (!other?.isAlive) helpers.set(norm(h.main), h)
 }
 
 async function start($: $, main: string, engine: string): Promise<Helper> {

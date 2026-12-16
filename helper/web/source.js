@@ -453,6 +453,7 @@ async function follow() {
   }
 }
 tv.buildListeners.push(() => { follow(); });
+tv.unapplied.push(() => st.mode === 'source' && dirty());
 
 render();
 

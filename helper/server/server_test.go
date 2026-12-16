@@ -72,7 +72,7 @@ func setup(t *testing.T) *env {
 		e.argv = argv
 		return []byte(e.out), nil
 	}}
-	e.ts = httptest.NewServer(New(s, b, token))
+	e.ts = httptest.NewServer(New(s, b, token, nil))
 	t.Cleanup(e.ts.Close)
 	return e
 }
@@ -381,13 +381,17 @@ func TestEventsSendsStatusOnConnect(t *testing.T) {
 	}
 	br := bufio.NewReader(resp.Body)
 	var lines []string
-	for len(lines) < 6 {
+	for len(lines) < 9 {
 		l, err := br.ReadString('\n')
 		if err != nil {
 			t.Fatalf("read: %v (got %q)", err, lines)
 		}
 		lines = append(lines, strings.TrimRight(l, "\n"))
 	}
+	if lines[0] != "event: session" || lines[1] != `data: {"gen":0}` {
+		t.Fatalf("session event = %q", lines[:3])
+	}
+	lines = lines[3:]
 	if lines[0] != "event: status" || !strings.HasPrefix(lines[1], "data: {\"state\":") || lines[2] != "" {
 		t.Fatalf("first event = %q", lines[:3])
 	}
@@ -581,7 +585,7 @@ func TestSourceViewRoutes(t *testing.T) {
 		}
 		return nil, nil
 	}}
-	ts := httptest.NewServer(New(e.s, b, token))
+	ts := httptest.NewServer(New(e.s, b, token, nil))
 	defer ts.Close()
 	req, _ := http.NewRequest("POST", ts.URL+"/forward", strings.NewReader(`{"file":"main.tex","line":3}`))
 	req.Header.Set(tokenHeader, token)
@@ -660,5 +664,73 @@ func TestTrack(t *testing.T) {
 	os.WriteFile(path, []byte("i1\ni2\n\n\ni7\ni8\n"), 0o644)
 	if g := track(); !g.Touched || !g.Gone {
 		t.Fatalf("deleted: %+v", g)
+	}
+}
+
+func TestPickSwitchesSession(t *testing.T) {
+	e := setup(t)
+	other := filepath.Join(e.p.Root, "other.tex")
+	os.WriteFile(other, []byte("\\documentclass{article}\\begin{document}Other\\end{document}\n"), 0o644)
+	var got string
+	sw := func(path string) (*session.Session, error) {
+		got = path
+		np, err := project.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		return session.New(np, okBuilder{}, synctex.Bridge{}, ""), nil
+	}
+	ts := httptest.NewServer(New(e.s, synctex.Bridge{}, token, sw))
+	defer ts.Close()
+	old := pickFile
+	defer func() { pickFile = old }()
+
+	post := func() string {
+		req, _ := http.NewRequest("POST", ts.URL+"/pick", strings.NewReader("{}"))
+		req.Header.Set("X-Texview-Token", token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Sprintf("%d %s", resp.StatusCode, b)
+	}
+	pickFile = func(context.Context, string) (string, error) { return "", nil }
+	if r := post(); !strings.Contains(r, `"cancelled":true`) || got != "" {
+		t.Fatalf("cancel: %s (switched to %q)", r, got)
+	}
+
+	// An open stream ends on a switch; the next one reports the new session.
+	req, _ := http.NewRequest("GET", ts.URL+"/events", nil)
+	req.Header.Set("X-Texview-Token", token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() { io.Copy(io.Discard, resp.Body); close(ended) }()
+
+	pickFile = func(context.Context, string) (string, error) { return other, nil }
+	if r := post(); !strings.HasPrefix(r, "200") || got != other {
+		t.Fatalf("pick: %s (switched to %q)", r, got)
+	}
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Fatal("old event stream still open after the switch")
+	}
+	resp.Body.Close()
+	req, _ = http.NewRequest("GET", ts.URL+"/events", nil)
+	req.Header.Set("X-Texview-Token", token)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	br := bufio.NewReader(resp.Body)
+	br.ReadString('\n')
+	if l, _ := br.ReadString('\n'); !strings.Contains(l, `"gen":1`) {
+		t.Fatalf("new stream: %q", l)
 	}
 }

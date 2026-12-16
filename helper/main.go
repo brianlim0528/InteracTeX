@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -62,17 +63,55 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 		fmt.Fprintln(os.Stderr, "texview:", err)
 		return 1
 	}
-	bridge := synctex.Bridge{}
-	sess := session.New(p, compile.Runner{}, bridge, *engine)
-	srv := &http.Server{
-		Handler:           server.New(sess, bridge, token),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+
+	// One session runs at a time; the viewer's folder button can replace it
+	// with one for another main file (the old one is stopped and cleaned up).
+	var (
+		sessions sync.WaitGroup
+		sessMu   sync.Mutex
+		stopSess context.CancelFunc
+	)
+	runSession := func(s *session.Session) {
+		sctx, c := context.WithCancel(ctx)
+		sessMu.Lock()
+		if stopSess != nil {
+			stopSess()
+		}
+		stopSess = c
+		sessMu.Unlock()
+		sessions.Add(1)
+		go func() {
+			defer sessions.Done()
+			s.Run(sctx)
+		}()
+	}
+
+	bridge := synctex.Bridge{}
+	sess := session.New(p, compile.Runner{}, bridge, *engine)
+	switchTo := func(path string) (*session.Session, error) {
+		np, err := project.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		ns := session.New(np, compile.Runner{}, bridge, *engine)
+		runSession(ns)
+		// Tell the mod, which keys viewers by main file.
+		line, _ := json.Marshal(struct {
+			Switched bool   `json:"switched"`
+			Main     string `json:"main"`
+			Root     string `json:"root"`
+		}{true, np.Main, np.Root})
+		fmt.Fprintf(stdout, "%s\n", line)
+		return ns, nil
+	}
+	srv := &http.Server{
+		Handler:           server.New(sess, bridge, token, switchTo),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 	if stdin != nil {
 		go func() {
 			io.Copy(io.Discard, stdin)
@@ -80,11 +119,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 		}()
 	}
 
-	sessDone := make(chan struct{})
-	go func() {
-		sess.Run(ctx)
-		close(sessDone)
-	}()
+	runSession(sess)
 	go srv.Serve(ln)
 
 	port := ln.Addr().(*net.TCPAddr).Port
@@ -98,8 +133,8 @@ func run(args []string, stdin io.Reader, stdout io.Writer) int {
 	fmt.Fprintf(stdout, "%s\n", line)
 
 	<-ctx.Done()
-	srv.Close() // also ends open SSE streams
-	<-sessDone  // a running build is killed via ctx
+	srv.Close()     // also ends open SSE streams
+	sessions.Wait() // a running build is killed via ctx
 	return 0
 }
 

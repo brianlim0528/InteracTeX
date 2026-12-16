@@ -10,21 +10,33 @@
 </head>
 <body>
 <header id="toolbar">
-  <span id="spinner" class="spinner" hidden title="Compiling"></span>
-  <span id="state">Connecting…</span>
+  <button id="open-file" class="tb-icon" data-tip="Open another main .tex file" aria-label="Open another main .tex file">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="folder-back" d="M2.5 6A1.5 1.5 0 0 1 4 4.5h5.2l2 2.2H20A1.5 1.5 0 0 1 21.5 8.2V18a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18z"/><path class="folder-front" d="M2.5 9.5h19V18a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18z"/></svg>
+  </button>
+  <span id="doc"><span id="doc-name" data-tip=""><span id="doc-name-text"></span></span><span id="doc-more" data-tip="" hidden></span></span>
+  <span id="conn" class="tb-ind conn-wait" data-tip="Connecting to texview…" role="img" aria-label="Connecting to texview">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z"/></svg>
+  </span>
+  <span id="build" class="tb-ind" data-tip="Waiting for the first build…" role="img" aria-label="Waiting for the first build">
+    <span id="spinner" class="spinner"></span>
+    <svg id="build-ok" viewBox="0 0 24 24" hidden aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M7 12.5l3.2 3.2L17 9"/></svg>
+    <svg id="build-bad" viewBox="0 0 24 24" hidden aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M8.5 8.5l7 7M15.5 8.5l-7 7"/></svg>
+  </span>
+  <span id="state"></span>
   <span class="grow"></span>
+  <span id="changes" class="tb-group" hidden>
+    <button id="chg-prev" title="Previous change" aria-label="Previous change"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6.5L9 12l5.5 5.5"/></svg></button>
+    <span id="chg-label"></span>
+    <button id="chg-next" title="Next change" aria-label="Next change"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6.5L15 12l-5.5 5.5"/></svg></button>
+  </span>
   <span id="view-switch" role="group" aria-label="View">
     <button id="view-pdf" class="on" title="Show the PDF (keeps your place)">PDF</button><button id="view-src" title="Show the .tex source (keeps your place)">TeX</button>
   </span>
-  <span id="changes" hidden>
-    <button id="chg-prev" title="Previous change">‹</button>
-    <span id="chg-label"></span>
-    <button id="chg-next" title="Next change">›</button>
-    <button id="chg-seen" title="Mark these changes as seen (the count starts again from here)">✓</button>
+  <span id="zoom" class="tb-group" role="group" aria-label="Zoom">
+    <button id="zoom-out" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg></button>
+    <button id="zoom-fit" title="Fit width">Fit</button>
+    <button id="zoom-in" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12M12 6v12"/></svg></button>
   </span>
-  <button id="zoom-out" title="Zoom out">−</button>
-  <button id="zoom-fit" title="Fit width">Fit</button>
-  <button id="zoom-in" title="Zoom in">+</button>
   <select id="engine" title="LaTeX engine">
     <option value="pdflatex">pdflatex</option>
     <option value="xelatex">xelatex</option>

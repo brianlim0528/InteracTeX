@@ -927,6 +927,7 @@ window.openEditor = tv.openEditor;
 // (compiling) and again when the build finishes.
 tv.statusListeners.push((s) => { if (current && s.state === 'compiling') track(current); });
 tv.buildListeners.push(() => { if (current) { markBuild(current); track(current); } });
+tv.unapplied.push(() => !!current && dirty(current));
 
 // markBuild gives the popup a red edge while the document does not compile.
 function markBuild(st) {

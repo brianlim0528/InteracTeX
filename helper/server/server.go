@@ -17,9 +17,11 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/brianlim0528/texview/helper/edit"
+	"github.com/brianlim0528/texview/helper/pick"
 	"github.com/brianlim0528/texview/helper/project"
 	"github.com/brianlim0528/texview/helper/session"
 	"github.com/brianlim0528/texview/helper/synctex"
@@ -34,10 +36,14 @@ const (
 )
 
 type server struct {
-	s      *session.Session
-	b      synctex.Bridge
-	token  string
-	secret string
+	cur      atomic.Pointer[session.Session]
+	switchTo Switcher
+	swMu     sync.Mutex                    // one file dialog at a time
+	gen      atomic.Int64                  // bumped on every switch; SSE clients reload on a change
+	genCh    atomic.Pointer[chan struct{}] // closed on a switch, ending old streams
+	b        synctex.Bridge
+	token    string
+	secret   string
 
 	mu         sync.Mutex
 	openedOnce bool
@@ -46,8 +52,15 @@ type server struct {
 // New returns the API handler. token is the per-run token: it is accepted
 // once at /open?t=<token> (which sets the session cookie) and always in the
 // X-Texview-Token header (used by the mod).
-func New(s *session.Session, b synctex.Bridge, token string) http.Handler {
-	sv := &server{s: s, b: b, token: token, secret: randomHex(32)}
+// Switcher replaces the running session with one for another main file (the
+// old one is stopped); nil disables switching.
+type Switcher func(main string) (*session.Session, error)
+
+func New(s *session.Session, b synctex.Bridge, token string, sw Switcher) http.Handler {
+	sv := &server{b: b, token: token, secret: randomHex(32), switchTo: sw}
+	sv.cur.Store(s)
+	ch := make(chan struct{})
+	sv.genCh.Store(&ch)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /open", sv.open)
 
@@ -71,6 +84,7 @@ func New(s *session.Session, b synctex.Bridge, token string) http.Handler {
 	authed.HandleFunc("POST /track", sv.track)
 	authed.HandleFunc("POST /engine", sv.engine)
 	authed.HandleFunc("POST /hint", sv.hint)
+	authed.HandleFunc("POST /pick", sv.pick)
 	mux.Handle("/", sv.auth(authed))
 	return hostCheck(mux)
 }
@@ -179,7 +193,7 @@ func (sv *server) open(w http.ResponseWriter, r *http.Request) {
 func (sv *server) pdf(w http.ResponseWriter, r *http.Request) {
 	// ?v is only a cache-buster: the latest good PDF is always served, and
 	// X-Texview-Version says which version these bytes are.
-	data, v := sv.s.PDFData()
+	data, v := sv.sess().PDFData()
 	if data == nil {
 		jsonError(w, http.StatusNotFound, "no PDF yet")
 		return
@@ -196,17 +210,23 @@ func (sv *server) events(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusInternalServerError, "streaming unsupported")
 		return
 	}
-	ch, cancel := sv.s.Subscribe()
+	ended := *sv.genCh.Load()
+	ch, cancel := sv.sess().Subscribe()
 	defer cancel()
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+	// Which session this stream belongs to: a viewer that sees the number
+	// change (after a switch, on reconnect) reloads.
+	fmt.Fprintf(w, "event: session\ndata: {\"gen\":%d}\n\n", sv.gen.Load())
 	fl.Flush()
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-ended: // switched to another main file; the client reconnects
 			return
 		case <-ping.C:
 			fmt.Fprint(w, ": ping\n\n")
@@ -224,7 +244,7 @@ func (sv *server) events(w http.ResponseWriter, r *http.Request) {
 // editable resolves a client-supplied project-relative (or absolute) path
 // to an absolute path inside the project, limited to LaTeX sources.
 func (sv *server) editable(file string) (string, string, error) {
-	p := sv.s.Project()
+	p := sv.sess().Project()
 	abs, err := p.Abs(file)
 	if err != nil {
 		return "", "", err
@@ -281,12 +301,12 @@ func (sv *server) reverse(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	pdf, _ := sv.s.PDF()
+	pdf, _ := sv.sess().PDF()
 	if pdf == "" {
 		jsonError(w, http.StatusServiceUnavailable, "no PDF yet")
 		return
 	}
-	p := sv.s.Project()
+	p := sv.sess().Project()
 	rel, line, err := sv.b.Reverse(r.Context(), p, pdf, req.Page, req.X, req.Y)
 	switch {
 	case errors.Is(err, project.ErrOutside):
@@ -455,7 +475,7 @@ func (sv *server) engine(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusBadRequest, "unknown engine")
 		return
 	}
-	sv.s.SetEngine(name)
+	sv.sess().SetEngine(name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -466,11 +486,11 @@ func (sv *server) hint(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	if _, err := sv.s.Project().Rel(req.File); err != nil {
+	if _, err := sv.sess().Project().Rel(req.File); err != nil {
 		jsonError(w, http.StatusForbidden, "file is outside the project")
 		return
 	}
-	sv.s.Hint(req.File)
+	sv.sess().Hint(req.File)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -487,17 +507,18 @@ func jsonError(w http.ResponseWriter, code int, msg string) {
 
 // files lists the project's editable sources, main file first.
 func (sv *server) files(w http.ResponseWriter, r *http.Request) {
-	p := sv.s.Project()
+	p := sv.sess().Project()
 	mainRel, _ := p.Rel(p.Main)
 	out := []string{mainRel}
-	for _, f := range sv.s.Files() {
+	for _, f := range sv.sess().Files() {
 		if f != mainRel {
 			if _, _, err := sv.editable(f); err == nil {
 				out = append(out, f)
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"main": mainRel, "files": out})
+	// used: the .tex files the document pulls in (\input, \include, ...), main first.
+	writeJSON(w, http.StatusOK, map[string]any{"main": mainRel, "files": out, "used": p.Inputs()})
 }
 
 // file returns a whole source file for the source view, as one block that
@@ -547,7 +568,7 @@ func (sv *server) forward(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, http.StatusForbidden, "source is not an editable project file")
 		return
 	}
-	pdf, _ := sv.s.PDF()
+	pdf, _ := sv.sess().PDF()
 	if pdf == "" {
 		jsonError(w, http.StatusServiceUnavailable, "no PDF yet")
 		return
@@ -560,7 +581,7 @@ func (sv *server) forward(w http.ResponseWriter, r *http.Request) {
 		if n < 1 {
 			continue
 		}
-		if bs, err := sv.b.Forward(r.Context(), sv.s.Project(), pdf, rel, edit.LineRange{Start: n, End: n}); err == nil && len(bs) > 0 {
+		if bs, err := sv.b.Forward(r.Context(), sv.sess().Project(), pdf, rel, edit.LineRange{Start: n, End: n}); err == nil && len(bs) > 0 {
 			boxes = bs
 			break
 		}
@@ -585,7 +606,7 @@ func (sv *server) since(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	changes, v, ok := sv.s.ChangesSince(r.Context(), req.Version)
+	changes, v, ok := sv.sess().ChangesSince(r.Context(), req.Version)
 	if r.Context().Err() != nil {
 		return
 	}
@@ -594,4 +615,54 @@ func (sv *server) since(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"version": v, "changes": changes})
+}
+
+// pickFile shows the open-file dialog (tests replace it).
+var pickFile = pick.TexFile
+
+// sess is the session currently served (another main file may replace it).
+func (sv *server) sess() *session.Session { return sv.cur.Load() }
+
+// pick shows the system's open-file dialog on the user's desktop (the
+// browser cannot give the helper a real path) and switches to the chosen
+// main file. Replies {main} or {cancelled: true}.
+func (sv *server) pick(w http.ResponseWriter, r *http.Request) {
+	if sv.switchTo == nil {
+		jsonError(w, http.StatusNotImplemented, "switching files is not available")
+		return
+	}
+	if !sv.swMu.TryLock() {
+		jsonError(w, http.StatusConflict, "a file dialog is already open")
+		return
+	}
+	defer sv.swMu.Unlock()
+	cur := sv.sess().Project()
+	path, err := pickFile(r.Context(), cur.Root)
+	if err != nil {
+		jsonError(w, http.StatusInternalServerError, "could not open the file dialog: "+err.Error())
+		return
+	}
+	if path == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
+		return
+	}
+	if !strings.EqualFold(filepath.Ext(path), ".tex") {
+		jsonError(w, http.StatusBadRequest, "not a .tex file: "+path)
+		return
+	}
+	if filepath.Clean(path) == filepath.Clean(cur.Main) {
+		writeJSON(w, http.StatusOK, map[string]any{"main": cur.Main, "same": true})
+		return
+	}
+	s, err := sv.switchTo(path)
+	if err != nil {
+		jsonError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	sv.cur.Store(s)
+	sv.gen.Add(1)
+	next := make(chan struct{})
+	old := sv.genCh.Swap(&next)
+	close(*old)
+	writeJSON(w, http.StatusOK, map[string]any{"main": s.Project().Main})
 }
