@@ -379,3 +379,5 @@ button.primary.apply-flash { animation: apply-flash 1.6s ease-out; }
   0%, 60% { font-weight: 700; box-shadow: 0 0 0 3px rgba(47, 111, 219, .45); }
   100% { font-weight: normal; box-shadow: none; }
 }
+#open-file.blocked svg { filter: grayscale(1); opacity: .45; }
+#open-file.blocked:hover { background: none; border-color: transparent; cursor: not-allowed; }

@@ -927,8 +927,9 @@ window.openEditor = tv.openEditor;
 // (compiling) and again when the build finishes.
 tv.statusListeners.push((s) => { if (current && s.state === 'compiling') track(current); });
 tv.buildListeners.push(() => { if (current) { markBuild(current); track(current); } });
-tv.unapplied.push(() => {
+tv.unapplied.push((flash = true) => {
   if (!current || !dirty(current)) return false;
+  if (!flash) return true;
   const st = current;
   for (const e of [st.hintApply, st.saveBtn]) {
     const cls = e === st.saveBtn ? 'apply-flash' : 'flash';

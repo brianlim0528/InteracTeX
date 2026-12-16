@@ -453,8 +453,9 @@ async function follow() {
   }
 }
 tv.buildListeners.push(() => { follow(); });
-tv.unapplied.push(() => {
+tv.unapplied.push((flash = true) => {
   if (st.mode !== 'source' || !dirty()) return false;
+  if (!flash) return true;
   flashHint();
   ui.apply.classList.remove('apply-flash');
   void ui.apply.offsetWidth; // restart the animation

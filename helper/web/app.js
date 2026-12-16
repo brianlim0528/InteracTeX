@@ -503,7 +503,8 @@ async function loadDoc() {
 // The folder button opens the system's file dialog (shown by the helper,
 // which can see real paths) to choose another main .tex file.
 ui.openFile.addEventListener('click', async () => {
-  // Unapplied edits (TeX view or popup): don't switch; their Apply flashes.
+  // Unapplied edits (TeX view or popup; the icon is grey): don't switch;
+  // their Apply flashes.
   if (tv.unapplied.some((f) => f())) return;
   ui.openFile.disabled = true;
   const tip = ui.openFile.dataset.tip;
@@ -572,3 +573,12 @@ window.addEventListener('resize', () => {
 
 renderState();
 connect();
+
+// The folder icon greys out while an editor holds unapplied edits (clicking
+// it then flashes their Apply instead of opening the dialog).
+setInterval(() => {
+  if (ui.openFile.disabled) return; // its dialog is open
+  const blocked = tv.unapplied.some((f) => f(false));
+  ui.openFile.classList.toggle('blocked', blocked);
+  ui.openFile.dataset.tip = blocked ? 'Apply your edits first to open another file' : 'Open another main .tex file';
+}, 250);
