@@ -597,3 +597,29 @@ func TestSourceViewRoutes(t *testing.T) {
 		t.Fatalf("forward: %d %+v (tried %v)", resp.StatusCode, fw, tried)
 	}
 }
+
+// TestBlockPrevNext: the nearest non-blank lines around the block, past any
+// number of blank lines; none at the file's ends.
+func TestBlockPrevNext(t *testing.T) {
+	e := setup(t)
+	os.WriteFile(filepath.Join(e.p.Root, "chap", "gaps.tex"), []byte("top\n\n\n\nmid1\nmid2\n\n\n\nbottom\n"), 0o644)
+	type cl struct {
+		Line int
+		Text string
+	}
+	var got struct {
+		Block      struct{ Start, End int }
+		Prev, Next *cl
+	}
+	r := e.post(t, "/block", map[string]any{"file": "chap/gaps.tex", "line": 5})
+	json.NewDecoder(r.Body).Decode(&got)
+	if got.Block.Start != 5 || got.Prev == nil || *got.Prev != (cl{1, "top"}) || got.Next == nil || *got.Next != (cl{10, "bottom"}) {
+		t.Fatalf("mid block: %+v prev=%+v next=%+v", got.Block, got.Prev, got.Next)
+	}
+	got.Prev, got.Next = nil, nil
+	r = e.post(t, "/block", map[string]any{"file": "chap/gaps.tex", "line": 1})
+	json.NewDecoder(r.Body).Decode(&got)
+	if got.Prev != nil || got.Next == nil || got.Next.Line != 5 {
+		t.Fatalf("top block: prev=%+v next=%+v", got.Prev, got.Next)
+	}
+}

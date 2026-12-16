@@ -127,12 +127,6 @@ button, select { font: inherit; }
 body.pp-dragging, body.pp-dragging * { user-select: none !important; }
 
 /* ▲ / ▼ context lines: click to move to the previous / next block */
-.pp-nav { display: flex; gap: 6px; align-items: flex-start; cursor: pointer; border-radius: 3px; padding: 1px 5px; }
-.pp-nav[hidden] { display: none; }
-.pp-nav:hover { background: #eef3fc; color: #555; }
-.pp-arrow { flex: none; font-size: 10px; line-height: 1.8; color: #7a8bb0; }
-.pp-nav:hover .pp-arrow { color: #2f6fdb; }
-.pp-ctx-text { margin: 0; flex: 1; font: inherit; white-space: pre-wrap; word-break: break-word; }
 
 /* Apply button: blue "Apply" while edits are pending, green "✓ Applied" once
    the latest edit is in the file */
@@ -143,9 +137,6 @@ body.pp-dragging, body.pp-dragging * { user-select: none !important; }
   0%, 70% { color: #2f6fdb; font-weight: 700; }
   100% { color: inherit; font-weight: normal; }
 }
-/* keep each arrow at the outer edge, next to the neighbouring text */
-.pp-nav.pp-next { align-items: flex-end; }
-.pp-nav.pp-prev { align-items: flex-start; }
 
 /* PDF / TeX view switch */
 #view-switch { display: inline-flex; }
@@ -181,3 +172,19 @@ body.mode-source #changes, body.mode-source #zoom-out, body.mode-source #zoom-fi
   flex: 1; margin: 0; padding: 6px 10px; border: 0; outline: none; resize: none; font: inherit;
   white-space: pre; overflow: auto; tab-size: 4; color: #222; background: #fff;
 }
+
+/* ▲ / ▼ rows: one line each, the nearest text above / below the block */
+.pp-nav {
+  display: flex; align-items: center; gap: 6px; flex: none; cursor: pointer;
+  border-radius: 3px; padding: 1px 5px; color: #999;
+  font: 12.5px/1.45 ui-monospace, Consolas, monospace;
+}
+.pp-nav:hover { background: #eef3fc; color: #555; }
+.pp-arrow { flex: none; font-size: 10px; color: #7a8bb0; }
+.pp-nav:hover .pp-arrow { color: #2f6fdb; }
+.pp-nav-text { flex: 1; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.pp-nav-key { flex: none; font: 11px system-ui, sans-serif; color: #aaa; }
+.pp-nav.pp-none { cursor: default; color: #c4c4c4; }
+.pp-nav.pp-none:hover { background: none; color: #c4c4c4; }
+.pp-nav.pp-none .pp-arrow, .pp-nav.pp-none .pp-nav-key { visibility: hidden; }
+.pp-nav.pp-none .pp-nav-text { font-style: italic; font-family: system-ui, sans-serif; font-size: 11px; }

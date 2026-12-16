@@ -97,6 +97,18 @@ function setLoc(st) {
     : `${st.data.file}:${b.start === b.end ? b.start : `${b.start}–${b.end}`}`;
 }
 
+// showNav fills the ▲ / ▼ rows. They are always shown (greyed at the start /
+// end of the file), so the preview below stays in the same place.
+function showNav(st) {
+  for (const [row, text, to, none] of [
+    [st.before, st.beforeText, st.data.prev, 'start of file'],
+    [st.after, st.afterText, st.data.next, 'end of file'],
+  ]) {
+    text.textContent = to ? to.text.trim() : none;
+    row.classList.toggle('pp-none', !to);
+  }
+}
+
 // The edit box is a buffer: nothing reaches the file until Apply. The
 // button shows "Apply" while there are unapplied edits, "✓ Applied" (green)
 // once the latest edit is in the file, and a disabled "Apply" before any.
@@ -124,10 +136,7 @@ function showBlock(st, data) {
   st.bom = b.start === 1 && b.text.startsWith(BOM);
   const text = st.bom ? b.text.slice(1) : b.text;
   setLoc(st);
-  st.beforeText.textContent = data.before.join('\n');
-  st.before.hidden = data.before.length === 0;
-  st.afterText.textContent = data.after.join('\n');
-  st.after.hidden = data.after.length === 0;
+  showNav(st);
   st.ta.value = text;
   st.initial = text;
   st.ta.rows = Math.min(18, Math.max(3, text.split('\n').length + 1));
@@ -184,6 +193,9 @@ async function apply(st, andClose) {
       // The file now holds what the server wrote (one trailing newline is
       // dropped; empty text deletes the lines): that is the new original.
       const written = text.replace(/\r?\n$/, '');
+      const oldLen = b.end - b.start + 1;
+      const newLen = written === '' || written === BOM ? 0 : written.split('\n').length;
+      if (st.data.next) st.data.next.line += newLen - oldLen; // lines below moved
       st.initial = value.replace(/\r?\n$/, '');
       if (st.ta.value === value) st.ta.value = st.initial;
       st.applied = true;
@@ -226,15 +238,9 @@ async function step(st, dir) {
     st.hintApply.classList.add('flash');
     return;
   }
-  const b = st.data.block;
-  const ctx = dir < 0 ? st.data.before : st.data.after;
-  // Skip blank context lines so ▲/▼ lands on text, not on the gap.
-  let k = 0;
-  while (k < ctx.length && ctx[dir < 0 ? ctx.length - 1 - k : k].trim() === '') k++;
-  let line;
-  if (dir < 0) line = b.start - 1 - k;
-  else line = (st.gone ? b.start : b.end + 1) + k;
-  if (line < 1) return;
+  const to = dir < 0 ? st.data.prev : st.data.next;
+  if (!to) return; // start / end of the file
+  const line = to.line;
   setMsg(st, '');
   try {
     const data = await lookup({ kind: 'line', file: st.data.file, line });
@@ -319,18 +325,20 @@ async function open(target) {
   head.append(st.loc, el('span', 'grow'), hint);
   // The grey lines around the block are clickable: ▲ / ▼ moves the editor
   // to the previous / next block (only once the current edits are applied).
-  const ctxLine = (arrow, title) => {
-    const box = el('div', `pp-ctx pp-nav ${arrow === '▲' ? 'pp-prev' : 'pp-next'}`);
+  // One row above and one below the edit box: the nearest line of text in
+  // that direction (blank lines skipped), cut to one line with "…". Click it
+  // or press Ctrl+Up / Ctrl+Down to move there (only once edits are applied).
+  const ctxLine = (arrow, keys, title) => {
+    const box = el('div', `pp-nav ${arrow === '▲' ? 'pp-prev' : 'pp-next'}`);
     box.title = title;
-    box.append(el('span', 'pp-arrow', arrow));
-    const text = el('pre', 'pp-ctx-text');
-    box.append(text);
+    const text = el('span', 'pp-nav-text');
+    box.append(el('span', 'pp-arrow', arrow), text, el('span', 'pp-nav-key', keys));
     return [box, text];
   };
-  [st.before, st.beforeText] = ctxLine('▲', 'Go to the previous paragraph');
+  [st.before, st.beforeText] = ctxLine('▲', 'Ctrl+↑', 'Go to the previous paragraph (Ctrl+Up)');
   st.ta = el('textarea', 'pp-text');
   st.ta.spellcheck = false;
-  [st.after, st.afterText] = ctxLine('▼', 'Go to the next paragraph');
+  [st.after, st.afterText] = ctxLine('▼', 'Ctrl+↓', 'Go to the next paragraph (Ctrl+Down)');
   st.before.addEventListener('click', () => step(st, -1));
   st.after.addEventListener('click', () => step(st, 1));
 
@@ -396,6 +404,10 @@ async function open(target) {
     if (current !== st) return;
     if (e.key === 'Escape') { e.preventDefault(); close(); }
     else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); apply(st, false); }
+    else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      step(st, e.key === 'ArrowUp' ? -1 : 1);
+    }
   };
   document.addEventListener('keydown', st.onKey, true);
 

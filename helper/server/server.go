@@ -253,12 +253,21 @@ type blockJSON struct {
 	Text  string `json:"text"`
 }
 
+type ctxLine struct {
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
 type reverseResp struct {
 	File   string    `json:"file"`
 	Line   int       `json:"line"`
 	Block  blockJSON `json:"block"`
 	Before []string  `json:"before"`
 	After  []string  `json:"after"`
+	// Prev / Next: the nearest non-blank line above / below the block (nil
+	// at the start / end of the file), for the popup's ▲ / ▼ rows.
+	Prev *ctxLine `json:"prev"`
+	Next *ctxLine `json:"next"`
 }
 
 func (sv *server) reverse(w http.ResponseWriter, r *http.Request) {
@@ -331,6 +340,18 @@ func (sv *server) writeBlock(w http.ResponseWriter, file string, line int) {
 		Block:  blockJSON{b.Start, b.End, strings.Join(lines[b.Start-1:b.End], "\n")},
 		Before: append([]string{}, lines[max(0, b.Start-1-contextN):b.Start-1]...),
 		After:  append([]string{}, lines[b.End:min(len(lines), b.End+contextN)]...),
+	}
+	for i := b.Start - 2; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			resp.Prev = &ctxLine{i + 1, lines[i]}
+			break
+		}
+	}
+	for i := b.End; i < len(lines); i++ {
+		if strings.TrimSpace(lines[i]) != "" {
+			resp.Next = &ctxLine{i + 1, lines[i]}
+			break
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

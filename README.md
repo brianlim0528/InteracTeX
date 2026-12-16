@@ -19,7 +19,8 @@ beside the chat.
   writes them to the file and closes; **Ctrl+Enter** writes them and keeps the
   editor open (the button turns green, "✓ Applied"). **Cancel** / **Esc** (shown as
   **Close** when nothing is unapplied) closes and drops anything not yet applied. Click the grey ▲ / ▼ lines above
-  and below to move to the previous / next paragraph (apply first). Drag the
+  and below (the nearest text in that direction), or press Ctrl+↑ / Ctrl+↓, to
+  move to the previous / next paragraph (apply first). Drag the
   top bar to move the editor and its bottom-right corner to resize it; texview
   remembers its width and position. If the file changed meanwhile, nothing is overwritten:
   the editor says so and lets you reload that part.
