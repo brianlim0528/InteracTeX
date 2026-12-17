@@ -76,8 +76,11 @@ you get a link to open in any browser.
 ## Requirements
 
 - Claude Code: the desktop app (the viewer opens in its Browser pane) or a
-  terminal session (you get a link for any browser). The plugin needs a
-  recent Claude Code; update with `claude update` if it does not load.
+  terminal session (you get a link for any browser), **version 2.1.347 or
+  newer** (check with `claude --version`, update with `claude update`). On an
+  older version the plugin installs but its code does not load: only the
+  skill shows up, with no `/interactex` command and no viewer tools.
+  `claude --debug` then logs `"tool.run" is not an event`.
 - A LaTeX distribution on your `PATH`: [MiKTeX](https://miktex.org/download)
   or [TeX Live](https://www.tug.org/texlive/). InteracTeX runs `pdflatex`,
   `xelatex` or `lualatex`, `bibtex`/`biber` and `synctex` directly.
