@@ -63,9 +63,10 @@ function fakeEngine(
     waiting.get(String(e.token))?.()
     return { value: undefined as never }
   })
-  on('tool.register', (_, e) => ({ value: { tool: `mcp__interactex__${e.name}`, dispose: async () => {} } as never }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__interactex__${e.name}` } as never }))
   on('tool.call', (_, e, next) => {
-    if (String(e.tool) !== 'mcp__Claude_Browser__preview_start') return next(e)
+    if (String(e.tool).startsWith('mcp__interactex__')) return next(e) // the plugin's own tools
+    if (String(e.tool) !== 'mcp__Claude_Browser__preview_start') return { result: 'ok' } as never // e.g. an Edit
     if (noPane) return { deny: 'No such tool available: mcp__Claude_Browser__preview_start' } as never
     previews.push(String((e as { url?: string }).url))
     return { result: [{ type: 'text', text: '{"tabId":"seed","navOk":true}' }] as never }
@@ -101,7 +102,7 @@ test('starts the helper, reuses it, and stops it', { options: { engine: 'XeLaTeX
   expect(f.opened.length).toBe(1)
   const argv = f.opened[0]!
   expect(argv[0]!.endsWith('/bin/interactex-linux-amd64')).toBe(true)
-  expect(argv.slice(1)).toEqual(['--main', '/work/my paper/main.tex', '--engine', 'pdflatex'])
+  expect(argv.slice(1)).toEqual(['--main', '/work/my paper/main.tex', '--engine', 'pdflatex', '--idle-exit', '180'])
   expect(f.previews).toEqual(['http://127.0.0.1:40001/open?t=tok'])
 
   // Same file again: no new process, same URL reopened.
@@ -122,7 +123,7 @@ test('engine option is passed lowercase', { options: { engine: 'lualatex' } }, a
   const f = fakeEngine(on, ['/work/my paper/main.tex'])
   await $.session.start({ cwd: '/work/my paper', surface: 'desktop', isInteractive: true })
   await run($, 'main.tex')
-  expect(f.opened[0]!.slice(-2)).toEqual(['--engine', 'lualatex'])
+  expect(f.opened[0]!.slice(-4, -2)).toEqual(['--engine', 'lualatex'])
 })
 
 test('an Edit to a .tex file under the project sends a hint', async ($, on) => {
@@ -226,7 +227,7 @@ test('a start timeout closes the child', async ($, on) => {
   on('command.register', () => ({ value: { command: 'interactex' } as never }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('fs.exists', () => ({ value: true }))
-  on('tool.register', (_, e) => ({ value: { tool: `mcp__interactex__${e.name}`, dispose: async () => {} } as never }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__interactex__${e.name}` } as never }))
   on('process.open', () => ({ value: { pid: 1 } }))
   // The helper never prints; its pending read fails once it is closed.
   on('process.read', () => new Promise<never>((_, reject) => { failRead = reject }))
@@ -280,19 +281,19 @@ test('two documents get two viewers; stop without a file closes both', async ($,
   expect(JSON.stringify(s)).toContain('stopped 2 viewers')
 })
 
-test('with no Browser pane (a terminal) it hands out a fresh link', async ($, on) => {
+test('with no Browser pane (a terminal) it hands out the viewer link', async ($, on) => {
   const f = fakeEngine(on, ['/work/my paper/main.tex'], undefined, false, undefined, true)
   const posts: string[] = []
   on('http.fetch', (_, e) => {
     posts.push(e.url)
-    const text = e.url.endsWith('/link') ? JSON.stringify({ url: 'http://127.0.0.1:40001/open?t=fresh' }) : '{}'
+    const text = '{}'
     return { value: { status: 200, ok: true, headers: {}, text } as never }
   })
   await $.session.start({ cwd: '/work/my paper', surface: 'terminal', isInteractive: true })
   const r = await run($, 'main.tex')
-  expect(r.text).toContain('Open this link in a browser')
-  expect(r.text).toContain('http://127.0.0.1:40001/open?t=fresh')
-  expect(posts).toEqual(['http://127.0.0.1:40001/link']) // no browser launched unasked
+  expect(r.text).toContain('Open this link in any browser')
+  expect(r.text).toContain('http://127.0.0.1:40001/open?t=tok') // the viewer's own, reusable link
+  expect(posts).toEqual([]) // no browser launched unasked
   expect(f.previews).toEqual([])
 })
 

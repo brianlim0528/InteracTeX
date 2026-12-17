@@ -47,14 +47,12 @@ type server struct {
 	token    string
 	secret   string
 
-	mu         sync.Mutex
-	openedOnce bool
-	links      map[string]bool // one-time links minted by /link (another browser)
+	mu sync.Mutex
 }
 
-// New returns the API handler. token is the per-run token: it is accepted
-// once at /open?t=<token> (which sets the session cookie) and always in the
-// X-Texview-Token header (used by the mod).
+// New returns the API handler. token is the per-run token: /open?t=<token>
+// sets the session cookie (any number of times, while this viewer runs) and
+// the X-Texview-Token header carries it for the mod.
 // Switcher replaces the running session with one for another main file (the
 // old one is stopped); nil disables switching.
 type Switcher func(main string) (*session.Session, error)
@@ -77,7 +75,6 @@ func New(s *session.Session, b synctex.Bridge, token string, opts Options) http.
 		go sv.pages.watchIdle(15*time.Second, opts.OnIdle)
 	}
 	sv.cur.Store(s)
-	sv.links = map[string]bool{}
 	ch := make(chan struct{})
 	sv.genCh.Store(&ch)
 	mux := http.NewServeMux()
@@ -195,22 +192,10 @@ func (sv *server) auth(next http.Handler) http.Handler {
 // then spent. A browser that already holds the cookie may reopen the URL.
 func (sv *server) open(w http.ResponseWriter, r *http.Request) {
 	t := r.URL.Query().Get("t")
-	sv.mu.Lock()
-	minted := t != "" && sv.links[t]
-	delete(sv.links, t) // a minted link works once
-	sv.mu.Unlock()
-	if !minted && !equal(t, sv.token) {
+	// The link is reusable while this viewer runs: any number of browsers
+	// (or the same one again) sign in with it.
+	if !equal(t, sv.token) {
 		jsonError(w, http.StatusForbidden, "bad token")
-		return
-	}
-	sv.mu.Lock()
-	first := minted || !sv.openedOnce
-	if !minted {
-		sv.openedOnce = true
-	}
-	sv.mu.Unlock()
-	if !first && !sv.hasCookie(r) {
-		jsonError(w, http.StatusForbidden, "token already used")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{
@@ -769,24 +754,12 @@ func (sv *server) switchRoute(w http.ResponseWriter, r *http.Request) {
 	sv.doSwitch(w, req.Main)
 }
 
-const maxLinks = 20
-
-// newLink mints a one-time link to this viewer, for opening it in another
-// browser (each browser needs its own sign-in cookie, and the start link is
-// spent by the first one).
+// newLink is the viewer's link (reusable while the viewer runs).
 func (sv *server) newLink(r *http.Request) string {
-	t := randomHex(32)
-	sv.mu.Lock()
-	if len(sv.links) >= maxLinks { // unused links pile up only if nobody opens them
-		sv.links = map[string]bool{}
-	}
-	sv.links[t] = true
-	sv.mu.Unlock()
-	return "http://" + r.Host + "/open?t=" + t
+	return "http://" + r.Host + "/open?t=" + sv.token
 }
 
-// link answers {url}: a fresh one-time link (the mod's open tool and /texview
-// hand it out, for any browser).
+// link answers {url}: the viewer's link, for any browser.
 func (sv *server) link(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"url": sv.newLink(r)})
 }

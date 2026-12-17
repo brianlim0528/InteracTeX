@@ -391,8 +391,13 @@ function renderState() {
   // A standing warning first; else a note about the build (an engine that
   // is not installed was replaced).
   const note = lastBuild && lastBuild.note;
-  ui.state.textContent = warning ? `⚠ ${warning}` : note ? `ⓘ ${note}` : '';
-  ui.state.title = warning || note || '';
+  // The viewer stopped (Claude's session ended, or it was closed) while
+  // this window holds unapplied edits: they exist only here now.
+  const stranded = conn === 'off' && tv.unapplied.some((f) => f(false));
+  const strandedMsg = 'InteracTeX stopped. Your unapplied edits are only in this window: copy them before closing it.';
+  ui.state.textContent = stranded ? `⚠ ${strandedMsg}` : warning ? `⚠ ${warning}` : note ? `ⓘ ${note}` : '';
+  ui.state.title = stranded ? strandedMsg : warning || note || '';
+  ui.state.classList.toggle('stranded', stranded);
 
   if (status === 'nolatex') {
     showMessage(`<p><b>No LaTeX installation was found.</b></p>
@@ -614,6 +619,7 @@ connect();
 // it then flashes their Apply instead of opening the dialog).
 setInterval(() => {
   if (ui.openFile.disabled) return; // its dialog is open
+  if (status === 'disconnected') renderState(); // edits made since then need the warning too
   const blocked = tv.unapplied.some((f) => f(false));
   // Tell the helper whether this page holds unapplied edits, so closing the
   // viewer (Claude's stop tool) can wait for them.
@@ -665,3 +671,12 @@ document.addEventListener('keydown', (e) => {
     savePDF();
   }
 }, true);
+
+// Closing or reloading the window with unapplied edits loses them: the
+// browser asks first.
+window.addEventListener('beforeunload', (e) => {
+  if (tv.unapplied.some((f) => f(false))) {
+    e.preventDefault();
+    e.returnValue = ''; // older browsers need this to show the question
+  }
+});

@@ -41,7 +41,12 @@ in their own colour.
   edits the person has not applied stays open and its Apply button flashes:
   tell the person, and pass `force: true` only if they say to drop the edits.
   All viewers close by themselves when the session ends.
-- The person can do the same with `/interactex <file.tex>` and `/interactex stop`.
+- The person can do the same with `/interactex <file.tex>` and `/interactex stop`
+  (which also leaves a viewer with unapplied edits open; `/interactex stop force`
+  closes it anyway).
+- When a viewer stops (closed, idle, or the session ends) while a window holds
+  unapplied edits, that window keeps them and says so; the browser also asks
+  before such a window is closed.
 
 ## Settings
 
@@ -65,8 +70,8 @@ current values; `--values-stdin` takes a JSON object of new ones). Then
 - **Claude desktop app:** in the built-in Browser pane. If the pane is hidden,
   tell the person Ctrl+Shift+B (Cmd+Shift+B on a Mac) shows it.
 - **No Browser pane (Claude Code in a terminal, an IDE):** `open` answers a link
-  instead. Give the person that link exactly as returned; it works **once**, in
-  any browser. For another browser or a new link, call `open` again.
+  instead. Give the person that link exactly as returned; it works in any
+  browser, as often as needed, until the viewer stops.
 - **`where: "browser"`:** opens the viewer in the system's default browser
   (Chrome, Edge, Safari...). Use it only when the person asks for their own
   browser. In the viewer itself, the arrow button at the far right of the

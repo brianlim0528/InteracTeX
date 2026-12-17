@@ -127,8 +127,9 @@ func TestOpenSetsCookieOnce(t *testing.T) {
 	if ck == nil || ck.Value == "" || ck.Value == token || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Path != "/" {
 		t.Fatalf("cookie = %+v (raw %q)", ck, r.Header.Get("Set-Cookie"))
 	}
-	if r := e.do(t, "GET", "/open?t="+token, "", nil); r.StatusCode != 403 {
-		t.Fatalf("token reuse without cookie: %d, want 403", r.StatusCode)
+	// The link is reusable: another browser (no cookie) signs in with it too.
+	if r := e.do(t, "GET", "/open?t="+token, "", nil); r.StatusCode != http.StatusFound {
+		t.Fatalf("token reuse without cookie: %d, want 302", r.StatusCode)
 	}
 	// Reopening the same URL in a browser that already has the cookie works.
 	cookie := map[string]string{"Cookie": e.cookieName() + "=" + ck.Value}
@@ -735,7 +736,7 @@ func TestPickSwitchesSession(t *testing.T) {
 	}
 }
 
-func TestLinkOpensAnotherBrowserOnce(t *testing.T) {
+func TestLinkIsReusable(t *testing.T) {
 	e := setup(t)
 	r := e.post(t, "/link", map[string]any{})
 	var d struct{ URL string }
@@ -749,8 +750,8 @@ func TestLinkOpensAnotherBrowserOnce(t *testing.T) {
 	if r := e.do(t, "GET", path, "", nil); r.StatusCode != http.StatusFound || !strings.Contains(r.Header.Get("Set-Cookie"), "texview_") {
 		t.Fatalf("first use: %d %q", r.StatusCode, r.Header.Get("Set-Cookie"))
 	}
-	// ...once.
-	if r := e.do(t, "GET", path, "", nil); r.StatusCode != 403 {
+	// ...and again (another browser, or the same one later).
+	if r := e.do(t, "GET", path, "", nil); r.StatusCode != http.StatusFound {
 		t.Fatalf("second use: %d", r.StatusCode)
 	}
 	// The start token still works for its own first browser.

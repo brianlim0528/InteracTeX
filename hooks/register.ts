@@ -43,7 +43,7 @@ const NAME = 'interactex' // the plugin, command and binary name
 const DISPLAY = 'InteracTeX'
 // The autoOpen setting's value that lets Claude open a viewer on its own.
 const AUTO_ON = 'when I work on a LaTeX document'
-const USAGE = `Usage: /${NAME} <file.tex> to open the live PDF viewer, /${NAME} stop to close it.`
+const USAGE = `Usage: /${NAME} <file.tex> to open the live PDF viewer, /${NAME} stop to close it (/${NAME} stop force also drops unapplied edits).`
 const START_TIMEOUT_MS = 20000
 const STOP_WAIT_MS = 3000
 
@@ -368,12 +368,6 @@ async function helperPost($: $, h: Helper, route: string, body: unknown = {}): P
   }
 }
 
-// freshLink is a new one-time link to the viewer: each browser needs its
-// own, as the first one signs in with the start link.
-async function freshLink($: $, h: Helper): Promise<string> {
-  const d = await helperPost($, h, '/link')
-  return typeof d?.url === 'string' ? d.url : h.url
-}
 
 type Where = 'pane' | 'browser'
 
@@ -389,7 +383,7 @@ async function view($: $, typed: string, engine: string, origin: Origin, where: 
   const name = from ? short(h.main) : basename(h.main)
   const verb = isReused && !from ? 'reopened' : 'showing'
   const reuse = from ? ` (reusing the unwatched viewer that showed ${short(from)})` : ''
-  if (where === 'pane' && (await openViewer($, isReused ? await freshLink($, h) : h.url))) {
+  if (where === 'pane' && (await openViewer($, h.url))) {
     return {
       text: `${DISPLAY}: ${verb} ${name} in the Browser pane${reuse}. If it is hidden, press Ctrl+Shift+B (Cmd+Shift+B on a Mac). ` +
         `/${NAME} stop closes it.`,
@@ -400,17 +394,15 @@ async function view($: $, typed: string, engine: string, origin: Origin, where: 
   if (typeof opened?.url === 'string') {
     return { text: `${DISPLAY}: ${verb} ${name} in your default browser${reuse}. /${NAME} stop closes it.`, url: opened.url }
   }
-  const url = await freshLink($, h)
   return {
-    text: `${DISPLAY}: the viewer for ${name} is running. Open this link in a browser (it works once; ` +
-      `run /${NAME} ${name} again for a new one): ${url}`,
-    url,
+    text: `${DISPLAY}: the viewer for ${name} is running. Open this link in any browser (it works until the viewer stops): ${h.url}`,
+    url: h.url,
   }
 }
 
 // stopViewers stops the viewer for one main file (or a file it includes), or
 // all of them; it answers what to tell the person.
-async function stopViewers($: $, file?: string, careful = false): Promise<string> {
+async function stopViewers($: $, file?: string, careful = false, byPerson = false): Promise<string> {
   let all = [...helpers.values()].filter((h) => h.isAlive)
   if (file) {
     const key = norm(file)
@@ -434,8 +426,11 @@ async function stopViewers($: $, file?: string, careful = false): Promise<string
   const parts: string[] = []
   if (all.length) parts.push(`stopped ${all.length === 1 ? `the viewer for ${basename(all[0]!.main)}` : `${all.length} viewers`}`)
   if (kept.length) {
-    parts.push(`left ${kept.map((h) => basename(h.main)).join(', ')} open: the person has unapplied edits there (its Apply button is flashing). ` +
-      'Ask them to apply or discard them; call stop again with force: true only if they say to drop them')
+    const names = kept.map((h) => basename(h.main)).join(', ')
+    parts.push(byPerson
+      ? `left ${names} open: it has unapplied edits (its Apply button is flashing). Apply or discard them, or run /${NAME} stop force to close it anyway and lose them`
+      : `left ${names} open: the person has unapplied edits there (its Apply button is flashing). ` +
+        'Ask them to apply or discard them; call stop again with force: true only if they say to drop them')
   }
   return `${DISPLAY}: ${parts.join('; ')}.`
 }
@@ -526,7 +521,7 @@ export const register: Register = (on, options) => {
         `Opens ${DISPLAY}, a live PDF viewer for a LaTeX document: it compiles the document on every save, highlights what changed, ` +
         'and lets the person double-click the PDF to edit the source. Pass the main .tex file (the one with \\documentclass); ' +
         'a chapter file with a "% !TEX root" line works too. In the desktop app it opens in the Browser pane; where there is none (a terminal) it answers ' +
-        'a one-time link to give the person, and where="browser" opens it in the system\'s default browser. Calling it again for an open document just shows it again. ' +
+        'a link to give the person (it works in any browser while the viewer runs), and where="browser" opens it in the system\'s default browser. Calling it again for an open document just shows it again. ' +
         when,
       whenToUse: autoOpen
         ? 'When you start working on a LaTeX (.tex) document, or the person asks to see its PDF.'
@@ -585,7 +580,7 @@ export const register: Register = (on, options) => {
       await $.command.register({
         name: 'interactex',
         description: `${DISPLAY}: live PDF preview of a LaTeX file, with change highlights and click-to-edit`,
-        argumentHint: '<file.tex> | stop',
+        argumentHint: '<file.tex> | stop [force]',
       })
     } catch (err) {
       $.ui.log(`${DISPLAY}: the /interactex command is not available: ${(err as Error).message}`)
@@ -601,7 +596,9 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'interactex' }, async ($, e) => {
     const arg = unquote(e.args)
     if (!arg) return { text: `${USAGE} ${running()}` }
-    if (arg === 'stop') return { text: await stopViewers($) }
+    // A viewer with unapplied edits in a window stays open unless forced.
+    if (arg === 'stop') return { text: await stopViewers($, undefined, true, true) }
+    if (arg === 'stop force') return { text: await stopViewers($) }
     const { main, error } = await resolveTex($, arg)
     if (!main) return { text: error! }
     try {
@@ -621,7 +618,7 @@ export const register: Register = (on, options) => {
       const origin: Origin = args.reason === 'auto' ? 'auto' : 'claude'
       const r = await view($, main, engine, origin, args.where === 'browser' ? 'browser' : 'pane')
       const text = r.url && !/default browser/.test(r.text)
-        ? `${r.text}\nTell the person this link; it works once, in any browser.`
+        ? `${r.text}\nTell the person this link; it works in any browser while the viewer runs.`
         : r.text
       return { result: text }
     } catch (err) {
@@ -659,6 +656,14 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('session.end', async ($, e, next) => {
+    // The session is ending and cannot be held up; say where unapplied edits
+    // are left (the viewer windows keep them, marked, until closed).
+    for (const h of helpers.values()) {
+      const st = h.isAlive ? await helperGet($, h, '/status') : undefined
+      if (Number(st?.unapplied) > 0) {
+        $.ui.log(`${DISPLAY}: ${basename(h.main)} had unapplied edits in its viewer window. They are still in that window: copy them before closing it.`)
+      }
+    }
     await Promise.all([...helpers.values()].map((h) => stop($, h)))
     return next(e)
   })

@@ -111,6 +111,7 @@ plugin.
 ```
 /interactex main.tex     open the live viewer for main.tex
 /interactex stop         stop the viewer(s)
+/interactex stop force   stop even a viewer with unapplied edits
 ```
 
 - **Or ask Claude.** "Show me the PDF of main.tex" or "close the viewer":
@@ -135,7 +136,14 @@ plugin.
 - **Your own browser:** the arrow button at the right end of the viewer's
   toolbar opens it in your default browser (Chrome, Edge, Safari...). In a
   terminal session `/interactex main.tex` answers a link instead of opening
-  a pane; each link works once (run the command again for a new one).
+  a pane. The link works in any browser, as often as you like, until the
+  viewer stops.
+- **Unapplied edits are not lost silently.** Closing or reloading a viewer
+  window that holds them makes the browser ask first. `/interactex stop` leaves
+  such a viewer open and flashes its Apply button (`/interactex stop force`
+  closes it anyway). If the viewer stops anyway, for example because the
+  Claude session ended, the window keeps your edits and says so in red:
+  copy them before closing it.
 
 - The path is relative to the session's folder (or absolute). A
   `% !TEX root = ../main.tex` line at the top of the file you name is
@@ -187,8 +195,9 @@ Then run `/reload-plugins`, or start a new session.
 
 - The helper listens on `127.0.0.1` only, on a random port, and checks the
   `Host` header.
-- Each run has a random token. The viewer URL is a one-time link that sets an
-  HttpOnly, SameSite=Strict cookie; every request needs that cookie (or the
+- Each run has a random token. The viewer URL carries it and sets an
+  HttpOnly, SameSite=Strict cookie; the URL works until the viewer stops, so
+  share it only with browsers you use; every request needs that cookie (or the
   token header the plugin uses). Requests from other origins are refused.
 - The viewer can read and write only `.tex`, `.bib`, `.sty` and `.cls` files
   inside the project folder, and a save only replaces text that is still
