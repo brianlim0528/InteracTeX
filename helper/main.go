@@ -27,7 +27,7 @@ import (
 )
 
 // Version is the helper version reported by --version.
-const Version = "0.1.1"
+const Version = "0.1.2"
 
 // run starts the helper: it prints one JSON line with the viewer URL, then
 // serves until stdin reaches EOF (the mod closes it) or a signal arrives.

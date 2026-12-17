@@ -1,6 +1,6 @@
 {
   "name": "interactex",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "InteracTeX: live LaTeX PDF preview with change highlights and click-to-edit",
   "author": { "name": "brianlim0528" },
   "license": "MIT",
