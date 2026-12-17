@@ -5,6 +5,10 @@ Live, interactive LaTeX PDF preview for Claude Code. `/interactex main.tex`
 PDF in the desktop app's built-in Browser pane, beside the chat; in a terminal
 you get a link to open in any browser.
 
+[![Watch the 27-second demo](media/demo-cover.png)](media/demo.mp4)
+
+*Click the picture to watch the demo (27 seconds, no sound).*
+
 - **Live reload.** Whenever a `.tex`, `.bib`, `.sty` or `.cls` file in the
   project changes (edited by Claude, by you, or by another editor), InteracTeX
   recompiles and refreshes the PDF, keeping your scroll position.
